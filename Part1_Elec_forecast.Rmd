@@ -6,6 +6,32 @@ output: html_document
 ---
 
 
+# Énoncé du sujet (Partie 1 - Time Series Assignment, Julien JACQUES)
+
+> The file Elec-train.xlsx contains electricity consumption (kW) and outdoor air
+> temperature for one building. These quantities are measured every 15 minutes,
+> from 1/1/2010 1:15 to 2/18/2010 23:45. In addition, outdoor air temperature are
+> available for 2/19/2010. The goal is to forecast electricity consumption (kW)
+> for 2/19/2010.
+>
+> **Part 1** - The first part of the evaluation concerns the use and the
+> comparison of all the forecasting methods studied during the course
+> (exponential smoothing, SARIMA, Neural Net, LSTM, XGBoost, Random Forest,
+> SVM...). So you have to test all these methods, to tune their hyperparameters
+> and compare them properly, using cross-validation.
+> Then, once the best model has been selected, you should return its forecast, in
+> one Excel file entitled YourName.xlsx, with exactly one column and 96 rows. Its
+> quality, in comparison with the forecasts of the other students, will be take
+> into account in the grading.
+>
+> **Expected deliverable** - In addition to your forecast in Excel [...], you
+> should also return a short report (few pages in pdf), entitled YourName.pdf,
+> explaining how you have proceeded to select the best forecasting model and
+> presenting the comparison results.
+
+*(Extrait de « Time Series Assignment » ; la Partie 2 (implémentation du WNN) est
+traitée dans le document séparé `Part2_WNN.Rmd`.)*
+
 ## 1. Chargement des packages
 
 Le package `readxl` est nécessaire pour lire le fichier Excel, `forecast` et `ggplot2` pour les
@@ -155,29 +181,26 @@ autoplot(decompose(power_train,type="additive"))
 
 
 
+Le capteur a renvoyé des 0 kW le 18/02/2010 (panne). Comme dans le cours
+(partie 1, « Missing data imputation », package `imputeTS`), on transforme ces
+valeurs aberrantes en NA puis on visualise la distribution des manquants avec
+`ggplot_na_distribution()`.
+
 ```{r NA}
-library(ggplot2)
+library(imputeTS)  # package utilise dans le cours pour les donnees manquantes
 
-# fenêtre de contexte : quelques heures avant/après le trou
-idx_trou   <- which(elec_train$`Power (kW)` == 0)
-idx_debut  <- min(idx_trou) - 20   # ~5h avant
-idx_fin    <- max(idx_trou) + 20   # ~5h après
-
-zoom <- elec_train[idx_debut:idx_fin, ]
-
-ggplot(zoom, aes(x = Timestamp, y = `Power (kW)`)) +
-  geom_line(color = "steelblue") +
-  geom_point(aes(color = `Power (kW)` == 0), size = 1.5) +
-  scale_color_manual(values = c("steelblue", "red"), guide = "none") +
-  ggtitle("Zoom sur le trou de données - 18/02/2010",
-          subtitle = paste(sum(idx_trou > 0), "points à 0 kW détectés")) +
-  ylab("Power (kW)") + xlab(NULL)
+power_raw <- power_train
+power_raw[power_raw < 1] <- NA   # les 0 kW du 18/02 deviennent NA
+cat(sum(is.na(power_raw)), "points manquants (trou capteur du 18/02)\n")
+ggplot_na_distribution(power_raw)
 ```
 
+On comble par interpolation (fonction illustrée au cours :
+`x = na_interpolation(x)`).
 
 ```{r fix_NA}
-power_train[power_train < 1] <- NA
-power_train <- na.interp(power_train)
+power_train <- ts(as.numeric(na_interpolation(power_raw)), frequency = 96)
+min(power_train)  # plus aucun 0 : serie strictement positive (modele multi. possible)
 ```
 
 ```{r}
@@ -211,66 +234,70 @@ ggtsdisplay(
 
 L'objectif du sujet (Partie 1) : **prévoir les 96 valeurs de consommation du 19/02/2010**
 en testant, tunant et comparant (par cross-validation) toutes les méthodes du cours :
-lissage exponentiel, SARIMA, réseau de neurones (NNETAR), XGBoost, Random Forest, SVM.
-Le meilleur modèle est ensuite réentraîné sur tout l'historique et renvoie sa prévision
-dans un fichier Excel (1 colonne × 96 lignes).
+lissage exponentiel (Holt-Winters), SARIMA, réseau de neurones (`nnetar`), Random Forest,
+SVM et XGBoost. Le meilleur modèle est ensuite réentraîné sur tout l'historique et renvoie
+sa prévision dans un fichier Excel (1 colonne × 96 lignes).
 
-## Matrice de features
+**Conformité au cours** : chaque méthode n'utilise que les fonctions illustrées dans les
+diapositives (`ses`/`holt`/`hw`/`HoltWinters`, `auto.arima`/`Arima`/`forecast`/
+`checkresiduals`, `nnetar`, `randomForest`, `svm`, `xgboost`, boucle de prévision
+séquentielle pas à pas) et dans les exercices corrigés (`uschange.R`, `co2.R` : split
+`window()`, comparaison de modèles par erreur de validation, `accuracy`).
 
-Les méthodes à base de features (RF, SVM, XGBoost) utilisent la température
-(exogène connue pour le 19/02), des termes calendaires, des termes de Fourier
-(saisonnalité journalière 96 et hebdomadaire 672) et des retards `lag96` (J-1),
-`lag168` (J-2), `lag336` (J-4, même jour de la semaine).
+## Matrice de features (comme au cours, parties 3 et 4)
+
+Le cours (partie 3, « Which inputs? ») choisit les retards d'entrée en lisant la
+**PACF**, et (partie 4, « Machine learning model with covariates ») ajoute les
+covariables connues d'avance dans la matrice de conception `[retards | covariables] -> y`.
+La PACF de `power_train` montre des pics significatifs aux retards courts (1, 2, 4)
+et aux retards saisonniers 96 (J-1), 192 (J-2) et 672 (même jour de la semaine
+précédente). Les covariables disponibles pour le 19/02 sont la **température**
+(fournie dans le fichier) et un indicateur **week-end** (comme `WorkDay` /
+`Temperature` dans l'exercice `elecdaily` du cours).
 
 ```{r features}
 power_clean <- as.numeric(power_train)   # trous du 18/02 deja interpolés
-power_full  <- c(power_clean, rep(NA, nrow(elec_train) - n_train))  # + 96 NA du 19/02
 
-df <- data.frame(
-  Timestamp = elec_train$Timestamp,
-  Power     = power_full,
-  Temp      = elec_train$`Temp (C°)`
-)
-df$hour    <- as.numeric(format(df$Timestamp, "%H")) + as.numeric(format(df$Timestamp, "%M")) / 60
-df$dow     <- factor(weekdays(df$Timestamp),
-                     levels = c("Monday","Tuesday","Wednesday","Thursday","Friday","Saturday","Sunday"))
-df$dow_n   <- as.numeric(df$dow)
-df$weekend <- as.numeric(format(df$Timestamp, "%u") %in% c("6", "7"))
+lags     <- c(1, 2, 4, 96, 192, 672)     # retards lus sur la PACF (voir chunk pacf)
+max_lag  <- max(lags)
+feat_names <- c(paste0("lag", lags), "Temp", "weekend")
 
-# Termes de Fourier calcules a la main (periodicites 96 = journalier, 672 = hebdo)
-mk_fourier <- function(t) {
-  out <- as.data.frame(lapply(1:3, function(k) cbind(cos(2 * pi * k * t / 96), sin(2 * pi * k * t / 96))))
-  colnames(out) <- paste0(c("cos", "sin"), rep(1:3, each = 2))
-  wb <- as.data.frame(lapply(1:2, function(k) cbind(cos(2 * pi * k * t / 672), sin(2 * pi * k * t / 672))))
-  colnames(wb) <- paste0(c("wcos", "wsin"), rep(1:2, each = 2))
-  cbind(out, wb)
+temp_vec    <- as.numeric(elec_train$`Temp (C°)`)
+weekend_vec <- as.numeric(format(elec_train$Timestamp, "%u") %in% c("6", "7"))
+
+# Matrice de conception du cours : ligne i = [y(i-lag) pour chaque lag, Temp(i), weekend(i)]
+build_design <- function(power, idx) {
+  X <- cbind(as.matrix(sapply(lags, function(L) power[idx - L])),
+             Temp = temp_vec[idx], weekend = weekend_vec[idx])
+  colnames(X) <- feat_names
+  X
 }
-Fmat <- mk_fourier(seq_len(nrow(df)))
-fourier_names <- colnames(Fmat)
-df <- cbind(df, Fmat)
-
-df$lag96  <- c(rep(NA, 96),  head(df$Power, -96))
-df$lag168 <- c(rep(NA, 168), head(df$Power, -168))
-df$lag336 <- c(rep(NA, 336), head(df$Power, -336))
-
-feat_num <- c("Temp", "hour", "dow_n", "weekend", fourier_names, "lag96", "lag168", "lag336")
 ```
 
 ## Métriques et protocole de cross-validation
 
-**Rolling-origin** : 3 origines (jours de validation = 18/02, 11/02 et 04/02). À chaque
-origine, chaque méthode est **réentraînée** sur tout l'historique précédent et évaluée sur
-les 96 points suivants. Le MASE est normalisé par l'erreur du naïve saisonnier (lag 96)
-calculée sur le train.
+**Rolling-origin** (généralisation multi-pas du `tsCV()` du cours, partie 1) :
+3 origines (jours de validation = 18/02, 17/02 et 16/02). À chaque origine, chaque
+méthode est **réentraînée** sur tout l'historique précédent et évaluée sur les 96
+points suivants. Métriques : RMSE (`sqrt(mean((pred - obs)^2))`, la métrique de
+comparaison du cours) et MAE.
 
 ```{r cv_protocol}
 h <- 96
 rmse <- function(a, p) sqrt(mean((a - p)^2))
 mae  <- function(a, p) mean(abs(a - p))
-mase <- function(a, p, y_tr) mae(a, p) / mean(abs(diff(y_tr, lag = 96)))
 ```
 
-## Estimateurs des méthodes (hyperparamètres tunés, sans fuite)
+## Estimateurs des méthodes (uniquement les fonctions du cours, hyperparamètres tunés sans fuite)
+
+Chaque estimateur n'utilise **que** les fonctions illustrées dans le cours et les
+exercices corrigés : `HoltWinters()` / `ses()` / `holt()` / `hw()` (partie 1),
+`auto.arima()` / `Arima()` / `forecast()` (partie 2), `nnetar()` (partie 3),
+`randomForest()` / `xgboost()` / `svm()` avec **prévision séquentielle pas à pas**
+(partie 3, exemple `sanfran` : `pred[t]=predict(fit,newdata) ;
+newdata=c(newdata[-1],pred[t])`). Les hyperparamètres sont réglés par comparaison
+de RMSE sur un **hold-out interne** (dernier jour du train), la même logique que
+la comparaison `ses` / `auto.arima` / `Arima` sur jeu de test dans `uschange.R`.
 
 ```{r models, message = FALSE}
 library(randomForest)
@@ -278,149 +305,242 @@ library(e1071)
 library(xgboost)
 library(nnet)
 
-# --- Lissage exponentiel : STL + ETS (composantes choisies automatiquement par AIC) ---
-predict_stlets <- function(y, h) {
-  s   <- stl(y, s.window = "periodic", robust = TRUE)
-  det <- as.numeric(y - s$time.series[, "seasonal"])
-  fit <- forecast::ets(ts(det, frequency = 1), model = "ZZZ")  # selection ETS par AIC'
-  as.numeric(forecast(fit, h = h)$mean) + as.numeric(tail(s$time.series[, "seasonal"], h))
-}
-
-# --- SARIMA : ordre auto.arima (selection par AICc) ---
-predict_sarima <- function(y, h) {
-  fit <- auto.arima(y, seasonal = TRUE, approximation = TRUE)
-  cat("  auto.arima :", paste(format(fit$arma), collapse = "/"), "AICc =", round(AIC(fit)), "\n")
+# --- Lissage exponentiel : Holt-Winters complet (cours, partie 1).
+#     HoltWinters() accepte la frequence 96 (contrairement a hw()/ets() qui refusent
+#     "frequency too high") ; la prevision h pas est ensuite faite par forecast().
+#     Le type saisonnier (additif / multiplicatif) est choisi comme dans l'exercice
+#     co2 : comparaison additive vs multiplicatif par erreur de validation. ---
+predict_hw <- function(y, h) {
+  seas_type <- c("additive", "multiplicative")
+  n         <- length(y)
+  y_sub <- ts(as.numeric(y)[1:(n - h)], frequency = frequency(y))  # train interne
+  y_val <- as.numeric(y)[(n - h + 1):n]                            # validation (96 pts)
+  val_rmse <- sapply(seas_type, function(s) {
+    f <- HoltWinters(y_sub, alpha = NULL, beta = NULL, gamma = NULL, seasonal = s)
+    rmse(y_val, as.numeric(predict(f, n.ahead = h)))
+  })
+  best_seas <- seas_type[which.min(val_rmse)]
+  cat("  HoltWinters seasonal =", best_seas, "(val RMSE:", paste(round(val_rmse, 2), collapse = "/"), ")\n")
+  fit <- HoltWinters(y, alpha = NULL, beta = NULL, gamma = NULL, seasonal = best_seas)
   as.numeric(forecast(fit, h = h)$mean)
 }
 
-# --- NNETAR : p = 36 retards non saisonniers (9 h) + P = 1 retard saisonnier (J-1).
-#     Le nombre de noeuds (10 / 20) est choisi par hold-out interne (dernier jour du
-#     train) : l'erreur in-sample baisserait toujours avec plus de noeuds (sur-apprentissage),
-#     d'ou une validation separee. (lags de y pilotes par p/P uniquement.) ---
+# --- SARIMA : auto.arima() (partie 2), selection des ordres par AICc ; la
+#     transformation Box-Cox (BoxCox.lambda(), partie 2) n'est retenue que si
+#     auto.arima la juge utile (lambda = NULL = pas de transformation ici) ---
+predict_sarima <- function(y, h) {
+  fit <- auto.arima(y, seasonal = TRUE, approximation = TRUE)
+  lam <- fit$lambda   # NULL quand auto.arima ne retient pas de transformation Box-Cox
+  cat("  auto.arima (p,d,q)(P,D,Q)s =", paste(format(fit$arma), collapse = "/"),
+      " lambda =", if (is.null(lam)) "none" else round(lam, 3),
+      " AICc =", round(AIC(fit)), "\n")
+  as.numeric(forecast(fit, h = h)$mean)
+}
+
+# --- NNETAR : nnetar(x, p, P, size=k) (cours, partie 3). p est laisse au choix
+#     automatique par AIC du cours ; P = 1 (retard saisonnier J-1) ; le nombre de
+#     neurones caches k (size) est regle par hold-out interne (l'erreur in-sample
+#     baisserait toujours avec plus de neurones -> validation separee). ---
 predict_nnetar <- function(y, h) {
   n <- length(y)
-  y_sub <- window(y, end = time(y)[n - h])       # train interne
-  y_val <- window(y, start = time(y)[n - h + 1]) # validation interne (96 pts)
-  val_rmse <- sapply(c(10, 20), function(nn) {
+  y_sub <- ts(as.numeric(y)[1:(n - h)], frequency = frequency(y))
+  y_val <- as.numeric(y)[(n - h + 1):n]
+  size_grid <- c(2, 5, 10)
+  val_rmse <- sapply(size_grid, function(k) {
     set.seed(123)
-    f <- nnetar(y_sub, p = 36, P = 1, n.nodes = nn, decay = 0.1, maxit = 500)
-    rmse(as.numeric(y_val), as.numeric(forecast(f, h = h)$mean))
+    f <- nnetar(y_sub, P = 1, size = k, maxit = 500)
+    rmse(y_val, as.numeric(forecast(f, h = h)$mean))
   })
-  nn_best <- c(10, 20)[which.min(val_rmse)]
-  cat("  nnetar n.nodes =", nn_best, "(val RMSE:", paste(round(val_rmse, 2), collapse = "/"), ")\n")
+  k_best <- size_grid[which.min(val_rmse)]
+  cat("  nnetar size =", k_best, "(val RMSE:", paste(round(val_rmse, 2), collapse = "/"), ")\n")
   set.seed(123)
-  fit <- nnetar(y, p = 36, P = 1, n.nodes = nn_best, decay = 0.1, maxit = 500)
-  as.numeric(forecast(fit, h = h, level = 80)$mean)
+  fit <- nnetar(y, P = 1, size = k_best, maxit = 500)
+  as.numeric(forecast(fit, h = h)$mean)
 }
 
-# --- Random Forest : mtry regle par erreur OOB (equivalent CV du package) ---
-predict_rf <- function(tr, te) {
-  Xtr <- tr[, feat_num]; ytr <- tr$Power; Xte <- te[, feat_num]
-  grid <- unique(pmax(1, round(seq(2, ncol(Xtr), length.out = 6))))
-  oob <- sapply(grid, function(m) {
-    set.seed(123)
-    r <- randomForest(Xtr, ytr, mtry = m, ntree = 300)
-    sqrt(mean((r$predicted - ytr)^2))
-  })
-  set.seed(123)
-  rf <- randomForest(Xtr, ytr, mtry = grid[which.min(oob)], ntree = 500)
-  cat("  rf mtry =", grid[which.min(oob)], "\n")
-  as.numeric(predict(rf, Xte))
+# --- Boucle de prevision sequentielle du cours (partie 3, sanfran) pour les modeles
+#     a features : la prediction du pas precedent est reinjectee dans l'historique
+#     pour realimenter les retards courts lag1/lag2/lag4. ---
+feature_row <- function(hist, t) {
+  # hist : valeurs connues 1..t-1 ; renvoie [retards PACF, Temp(t), weekend(t)]
+  c(hist[t - lags], temp_vec[t], weekend_vec[t])
 }
-
-# --- SVM (RBF) : cost / gamma regles par tune() (5-fold, features scalees) ---
-predict_svm <- function(tr, te) {
-  set.seed(123)
-  dat <- data.frame(tr[, feat_num], y = tr$Power)
-  tst <- tune(svm, y ~ ., data = dat, kernel = "radial", scale = TRUE, k.folds = 5,
-              ranges = list(cost = c(1, 10, 100), gamma = c(0.01, 0.1)))
-  cat("  svm best :", paste(names(tst$best.parameters), tst$best.parameters, sep = "=", collapse = " "), "\n")
-  as.numeric(predict(tst$best.model, newdata = data.frame(te[, feat_num]), scale = TRUE))
-}
-
-# --- XGBoost : grid max_depth / eta reglee par xgb.cv 5-fold + early stopping ---
-predict_xgb <- function(tr, te) {
-  dtrain <- xgb.DMatrix(as.matrix(tr[, feat_num]), label = tr$Power)
-  dtest  <- xgb.DMatrix(as.matrix(te[, feat_num]))
-  grid <- expand.grid(max_depth = c(3, 6), eta = c(0.05, 0.2))
-  best <- NULL
-  for (i in seq_len(nrow(grid))) {
-    set.seed(123)
-    cv <- xgb.cv(params = list(objective = "reg:squarederror",
-                               max_depth = grid$max_depth[i], eta = grid$eta[i]),
-                 data = dtrain, nrounds = 300, nfold = 5,
-                 early_stopping_rounds = 20, verbose = 0)
-    # xgboost >= 3.x : plus de best_iteration -> which.min sur le log du CV
-    r   <- min(cv$evaluation_log$test_rmse_mean)
-    n_b <- cv$evaluation_log$iter[which.min(cv$evaluation_log$test_rmse_mean)]
-    if (is.null(best) || r < best$rmse) {
-      best <- list(rmse = r, n = n_b, md = grid$max_depth[i], eta = grid$eta[i])
-    }
+seq_forecast <- function(known, n_ahead, predict_row) {
+  hist <- as.numeric(known)
+  pred <- numeric(n_ahead)
+  for (t in seq_len(n_ahead)) {
+    pred[t] <- predict_row(c(hist, pred[seq_len(t - 1)]), length(hist) + t)
   }
-  cat("  xgb best : max_depth =", best$md, " eta =", best$eta, " nrounds =", best$n, "\n")
-  set.seed(123)
-  m <- xgb.train(params = list(objective = "reg:squarederror",
-                               max_depth = best$md, eta = best$eta),
-                 data = dtrain, nrounds = best$n)
-  as.numeric(predict(m, dtest))
+  pred
 }
+
+# --- Random Forest : randomForest(x, y) (cours) ; mtry regle par hold-out interne ---
+predict_rf <- function(known, n_ahead) {
+  o    <- length(known)
+  idx  <- (max_lag + 1):o
+  X    <- build_design(known, idx); y_tr <- known[idx]
+  r_t  <- 1:(o - h - max_lag)                 # train interne (lignes de X)
+  r_v  <- (o - h - max_lag + 1):(o - max_lag) # validation interne (96 pts)
+  grid <- c(2, 3, 5, 8)
+  val  <- sapply(grid, function(m) {
+    set.seed(123)
+    f <- randomForest(x = X[r_t, ], y = y_tr[r_t], mtry = m, ntree = 300)
+    rmse(y_tr[r_v], as.numeric(predict(f, X[r_v, ])))
+  })
+  set.seed(123)
+  fitRF <- randomForest(x = X, y = y_tr, mtry = grid[which.min(val)], ntree = 500)
+  cat("  rf mtry =", grid[which.min(val)], "(val RMSE:", paste(round(val, 2), collapse = "/"), ")\n")
+  seq_forecast(known, n_ahead, function(hist, t)
+    as.numeric(predict(fitRF, newdata = matrix(feature_row(hist, t), 1, length(feat_names)))))
+}
+
+# --- SVM (RBF) : svm(x, y) (cours, e1071) ; cost/gamma regles par grille + hold-out ---
+predict_svm <- function(known, n_ahead) {
+  o    <- length(known)
+  idx  <- (max_lag + 1):o
+  X    <- build_design(known, idx); y_tr <- known[idx]
+  r_t  <- 1:(o - h - max_lag)                 # train interne (lignes de X)
+  r_v  <- (o - h - max_lag + 1):(o - max_lag) # validation interne (96 pts)
+  grid <- expand.grid(cost = c(1, 10, 100), gamma = c(0.01, 0.1))
+  val  <- apply(grid, 1, function(g) {
+    f <- svm(x = X[r_t, ], y = y_tr[r_t], kernel = "radial", cost = g["cost"], gamma = g["gamma"])
+    rmse(y_tr[r_v], as.numeric(predict(f, newdata = X[r_v, ])))
+  })
+  b <- grid[which.min(val), ]
+  cat("  svm cost =", b$cost, " gamma =", b$gamma, "(val RMSE:", round(min(val), 2), ")\n")
+  fitSVM <- svm(x = X, y = y_tr, kernel = "radial", cost = b$cost, gamma = b$gamma)
+  seq_forecast(known, n_ahead, function(hist, t)
+    as.numeric(predict(fitSVM, newdata = matrix(feature_row(hist, t), 1, length(feat_names)))))
+}
+
+# --- XGBoost : xgboost(data, label, max_depth, eta, nrounds, objective) (cours,
+#     partie 3) ; grille max_depth / eta / nrounds reglee par hold-out interne ---
+predict_xgb <- function(known, n_ahead) {
+  o    <- length(known)
+  idx  <- (max_lag + 1):o
+  X    <- build_design(known, idx); y_tr <- known[idx]
+  r_t  <- 1:(o - h - max_lag)                 # train interne (lignes de X)
+  r_v  <- (o - h - max_lag + 1):(o - max_lag) # validation interne (96 pts)
+  grid <- expand.grid(max_depth = c(3, 6, 10), eta = c(0.05, 0.2), nrounds = c(100, 300))
+  val  <- apply(grid, 1, function(g) {
+    suppressWarnings(m <- xgboost(data = X[r_t, ], label = y_tr[r_t],
+                                  max_depth = g["max_depth"], eta = g["eta"],
+                                  nrounds = g["nrounds"], nthread = 2,
+                                  objective = "reg:squarederror"))
+    rmse(y_tr[r_v], as.numeric(predict(m, X[r_v, ])))
+  })
+  b <- grid[which.min(val), ]
+  cat("  xgboost max_depth =", b$max_depth, " eta =", b$eta, " nrounds =", b$nrounds,
+      "(val RMSE:", round(min(val), 2), ")\n")
+  suppressWarnings(model <- xgboost(data = X, label = y_tr, max_depth = b$max_depth,
+                                    eta = b$eta, nrounds = b$nrounds, nthread = 2,
+                                    objective = "reg:squarederror"))
+  seq_forecast(known, n_ahead, function(hist, t)
+    as.numeric(predict(model, matrix(feature_row(hist, t), 1, length(feat_names)))))
+}
+```
+
+## RNN (Keras, cours partie 3) - hors comparaison
+
+Le cours illustre les réseaux récurrents avec `keras3` (`layer_simple_rnn`, exemple
+`co2`) et la prévision récursive `predict_recursive()`. Le sujet cite LSTM, que le
+cours ne traite pas en R au-delà de ce SimpleRNN. La machine rendue pour ce devoir
+n'a **ni keras3 ni tensorflow installés** (vérifié par
+`requireNamespace("keras3")`), ce modèle ne peut donc pas être comparé aux autres
+dans le respect de la consigne « fonctions du cours exécutées ». Le code exact du
+cours, adapté à notre série (fenêtre = 96, prévision récursive des 96 pas), est
+donné ci-dessous mais n'est pas évalué (`eval = FALSE`). La voie « réseau de
+neurones » comparée dans le tableau est donc `nnetar()`, également du cours
+(partie 3, fonction `nnetar(x, p, P, size=k)`).
+
+```{r rnn_cours, eval = FALSE}
+# --- code du cours (partie 3), adapte a power_train ---
+m <- mean(power_clean); s <- sd(power_clean)
+y_norm <- (power_clean - m) / s
+
+create_sequences <- function(data, window_size) {
+  X <- list(); Y <- list()
+  for (i in 1:(length(data) - window_size)) {
+    X[[i]] <- data[i:(i + window_size - 1)]
+    Y[[i]] <- data[i + window_size]
+  }
+  X <- array(unlist(X), dim = c(length(X), window_size, 1))
+  Y <- unlist(Y)
+  return(list(X = X, Y = Y))
+}
+seqs <- create_sequences(y_norm, window_size = 96)
+
+library(keras3)
+library(tensorflow)
+model <- keras_model_sequential() %>%
+  layer_simple_rnn(units = 50, activation = "tanh", input_shape = c(96, 1)) %>%
+  layer_dense(units = 1)
+model %>% compile(loss = "mean_squared_error", optimizer = "adam")
+history <- model %>% fit(seqs$X, seqs$Y, epochs = 50, batch_size = 16,
+                         validation_split = 1 / 4)
+
+predict_recursive <- function(model, initial_sequence, n_ahead, m, s) {
+  preds <- numeric(n_ahead)
+  input_seq <- initial_sequence
+  for (i in 1:n_ahead) {
+    input_array <- array(input_seq, dim = c(1, length(input_seq), 1))
+    next_pred <- model %>% predict(input_array)
+    preds[i] <- next_pred
+    input_seq <- c(input_seq[-1], as.numeric(next_pred))
+  }
+  preds * s + m
+}
+rnn_pred <- predict_recursive(model, tail(y_norm, 96), n_ahead = 96, m, s)
 ```
 
 # Comparaison des méthodes par cross-validation rolling-origin
 
-Protocole : **3 origines rolling-origin consecutive** (jours de validation = 16/02, 17/02 et
-18/02 — les 3 derniers jours disponibles, ce qui donne une erreur moyenne sur le scénario de
-plus en plus proche du jour à prévoir, le 19/02). À chaque origine, chaque
-méthode est **réentraînée sur tout l'historique précédent** et ses hyperparamètres sont
-**re-tunés** (aucune fuite : le tuner ne voit jamais la fenêtre de validation). Scores :
-RMSE, MAE et MASE (normalisé par l'erreur du naïve saisonnier lag 96 du train).
+Protocole : **3 origines rolling-origin consécutives** (jours de validation = 16/02, 17/02 et
+18/02 - les 3 derniers jours disponibles, ce qui donne une erreur moyenne sur le scénario de
+plus en plus proche du jour à prévoir, le 19/02). C'est la généralisation multi-pas du
+`tsCV()` du cours : à chaque origine, chaque méthode est **réentraînée sur tout l'historique
+précédent** et ses hyperparamètres sont **re-tunés** (aucune fuite : le tuner ne voit jamais la
+fenêtre de validation). Score de comparaison : le RMSE (`sqrt(mean(...))`, la métrique du cours),
+accompagné du MAE.
 
 ```{r cv_run, cache=TRUE}
 origins <- sort(n_train - h * (1:3))   # dernier index d'historique a chaque origine
-methods <- c("STL+ETS", "SARIMA", "NNETAR", "RandomForest", "SVM", "XGBoost")
+methods <- c("Holt-Winters", "SARIMA", "NNETAR", "RandomForest", "SVM", "XGBoost")
 
-score <- array(NA_real_, dim = c(length(methods), length(origins), 3),
+score <- array(NA_real_, dim = c(length(methods), length(origins), 2),
                dimnames = list(methods,
                                format(elec_train$Timestamp[origins + 1], "%d/%m"),
-                               c("RMSE", "MAE", "MASE")))
+                               c("RMSE", "MAE")))
 
 for (j in seq_along(origins)) {
   o      <- origins[j]
-  tr_idx <- seq_len(o)
-  te_idx <- (o + 1):(o + h)
-  y_tr   <- power_clean[tr_idx]
-  tr     <- df[tr_idx, ]
-  tr     <- tr[stats::complete.cases(tr[, c("Power", feat_num)]), ]
-  te     <- df[te_idx, ]
-  y_va   <- te$Power
-  denom  <- mean(abs(diff(y_tr, lag = 96)))   # denominator du MASE (naif saisonnier)
-  cat("== Origine", j, ":", format(elec_train$Timestamp[te_idx[1]], "%d/%m/%Y"), "==\n")
+  y_tr   <- power_clean[seq_len(o)]
+  y_va   <- power_clean[(o + 1):(o + h)]
+  cat("== Origine", j, ":", format(elec_train$Timestamp[o + 1], "%d/%m/%Y"), "==\n")
 
   preds <- list(
-    "STL+ETS"      = predict_stlets(ts(y_tr, frequency = 96), h),
+    "Holt-Winters" = predict_hw(ts(y_tr, frequency = 96), h),
     "SARIMA"       = predict_sarima(ts(y_tr, frequency = 96), h),
     "NNETAR"       = predict_nnetar(ts(y_tr, frequency = 96), h),
-    "RandomForest" = predict_rf(tr, te),
-    "SVM"          = predict_svm(tr, te),
-    "XGBoost"      = predict_xgb(tr, te)
+    "RandomForest" = predict_rf(y_tr, h),
+    "SVM"          = predict_svm(y_tr, h),
+    "XGBoost"      = predict_xgb(y_tr, h)
   )
   for (m in methods) {
     score[m, j, "RMSE"] <- rmse(y_va, preds[[m]])
     score[m, j, "MAE"]  <- mae(y_va, preds[[m]])
-    score[m, j, "MASE"] <- mae(y_va, preds[[m]]) / denom
   }
 }
 
 resultats <- data.frame(
   Methode = methods,
   RMSE    = sapply(methods, function(m) mean(score[m, , "RMSE"], na.rm = TRUE)),
-  MAE     = sapply(methods, function(m) mean(score[m, , "MAE"],  na.rm = TRUE)),
-  MASE    = sapply(methods, function(m) mean(score[m, , "MASE"], na.rm = TRUE))
+  MAE     = sapply(methods, function(m) mean(score[m, , "MAE"],  na.rm = TRUE))
 )
 resultats[order(resultats$RMSE), ]
 ```
 
-Le modèle sélectionné est celui avec le plus petit RMSE moyen sur les 3 folds :
+Le modèle sélectionné est celui avec le plus petit RMSE moyen sur les 3 origines :
 
 ```{r best}
 best_method <- resultats$Methode[which.min(resultats$RMSE)]
@@ -430,20 +550,18 @@ cat("Modele selectionne :", best_method, "\n")
 ## Réentraînement du meilleur modèle et prévision du 19/02/2010
 
 Le meilleur modèle est réentraîné sur **tout l'historique** (01/01 - 18/02, trous interpolés)
-et prévoit les 96 pas du 19/02 en utilisant la température réelle de ce jour (fournie).
+et prévoit les 96 pas du 19/02. Pour les méthodes à features, la température réelle du 19/02
+(fournie dans le fichier, comme l'hypothèse « on dispose d'une prévision de la température »
+de l'exercice `elecdaily` du cours) alimente la covariable.
 
 ```{r final_fc}
-tr_final <- df[seq_len(n_train), ]
-tr_final <- tr_final[stats::complete.cases(tr_final[, c("Power", feat_num)]), ]
-te_final <- df[(n_train + 1):(n_train + h), ]   # le 19/02 : features connues, Power = NA
-
 final_pred <- switch(best_method,
-  "STL+ETS"      = predict_stlets(power_train, h),
+  "Holt-Winters" = predict_hw(power_train, h),
   "SARIMA"       = predict_sarima(power_train, h),
   "NNETAR"       = predict_nnetar(power_train, h),
-  "RandomForest" = predict_rf(tr_final, te_final),
-  "SVM"          = predict_svm(tr_final, te_final),
-  "XGBoost"      = predict_xgb(tr_final, te_final)
+  "RandomForest" = predict_rf(power_clean, h),
+  "SVM"          = predict_svm(power_clean, h),
+  "XGBoost"      = predict_xgb(power_clean, h)
 )
 final_pred <- pmax(final_pred, 0)   # une consommation ne peut pas etre negative
 ```
