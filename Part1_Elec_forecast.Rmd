@@ -690,14 +690,13 @@ cat("Fichier MEDHI_FAMIBELLE.xlsx ecrit :", nrow(prevision), "lignes x", ncol(pr
 
 **Lecture du comparatif** : la méthode retenue par la cross-validation est
 `r best_method`, avec le plus petit RMSE moyen sur les 3 origines
-(`r round(min(resultats$RMSE), 2)`). Les trois méthodes à features (SVM, RF,
-XGBoost) obtiennent des RMSE très proches
-(`r paste(round(sort(resultats$RMSE)[1:3], 1), collapse = " / ")`) et devancent
-nettement SARIMA, NNETAR et Holt-Winters
-(`r paste(round(sort(resultats$RMSE)[4:6], 1), collapse = " / ")`). Avec une
-saisonnalité journalière marquée et une covariable température très informative,
-les méthodes qui voient à la fois les retards saisonniers et la température
-battent les modèles purement autorégressifs.
+(`r round(min(resultats$RMSE), 2)` kW). Le trio de tête est
+`r paste(resultats$Methode[1:3], collapse = ", ")`
+(`r paste(round(resultats$RMSE[1:3], 1), collapse = " / ")` kW), devant
+`r paste(resultats$Methode[4:6], collapse = ", ")`
+(`r paste(round(resultats$RMSE[4:6], 1), collapse = " / ")` kW). Le détail par
+origine figure dans le tableau `cv_summary` ci-dessus ; c'est la régularité sur
+les trois origines qui prime, une seule journée étant trop variable pour trancher.
 
 ## Bilan : difficultés rencontrées
 
