@@ -13,6 +13,7 @@ Cours/
 *.html
 *_cache/
 Part2_files/
+Part2_WNN_files/
 
 # Texte extrait des PDF (regenerable via pdftotext)
 Time Series Assignment.txt
