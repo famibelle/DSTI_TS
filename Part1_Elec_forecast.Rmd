@@ -34,9 +34,10 @@ traitée dans le document séparé `Part2_WNN.Rmd`.)*
 
 ## 1. Chargement des packages
 
-Le package `readxl` est nécessaire pour lire le fichier Excel, `forecast` et `ggplot2` pour les
-graphiques de séries temporelles (`ggseasonplot`, `autoplot`, ...) utilisés dès la section suivante.
-Si un package manque, installer avec `install.packages("readxl")`, etc.
+On commence par charger les librairies dont on aura besoin tout au long du document :
+`readxl` pour lire le fichier Excel, `forecast` et `ggplot2` pour les graphiques de
+séries temporelles (`autoplot`, `ggseasonplot`, ...). Si un package manque sur la
+machine, un `install.packages("...")` suffit.
 
 ```{r packages, message = FALSE}
 # Bibliotheques utilisateur (installees dans ~/R/libs, non inscriptible systeme)
@@ -133,10 +134,14 @@ ggseasonplot(temp_ts, polar=TRUE) +
 
 
 
-## 6. ACF et PACF de la variable Power (kw)
+## 6. ACF et PACF de la variable Power (kW)
 
-On extrait la colonne `Power (kw)` (recherche insensible à la casse et aux espaces).
-Les graphiques ACF et PACF sont calculés avec le package `stats` (`acf()`, `pacf()`).
+On regarde d'abord les fonctions d'autocorrélation, comme au cours : ACF et PACF de
+la consommation, calculées avec `acf()` et `pacf()` (package `stats`). Ce qu'on
+observe : une décroissance très lente de l'ACF (comportement quasi non stationnaire)
+et, sur la PACF, des pics très marqués aux retards multiples de 96 (un jour) - la
+signature d'une forte saisonnalité journalière. C'est cette lecture qui guidera plus
+loin le choix des retards d'entrée des modèles à features.
 
 ```{r acf}
 library(stats)
@@ -159,21 +164,29 @@ pacf_power <- pacf(
 
 
 
-Le test de Box-Pierce vérifie si la série temporelle est autocorrélée ou non.
+Pour formaliser tout ça, le test de Box-Pierce vérifie si la série est autocorrélée
+(ou, ce qui revient au même pour lui, si c'est un bruit blanc) :
 ```{r Boxtest}
 Box.test(power_train,lag=2*96,type="Box-Pierce")
 ```
 
-p-value ≈ 0, on rejette H0 (l'hypothèse de bruit blanc). power_train est très fortement autocorrélée
+p-value ≈ 0 : on rejette H0 (la série n'est pas un bruit blanc), `power_train` est
+très fortement autocorrélée. Tout l'enjeu de la modélisation est là : exploiter ces
+autocorrélations pour prévoir.
 
 
 # Lissage exponentiel
+
+Première méthode du cours, la plus simple : le lissage exponentiel simple (`ses`). Sa
+prévision est plate, ce qui est normal : SES ne modélise ni tendance ni saisonnalité.
+Elle servira surtout de référence basse dans le comparatif.
 ```{r SES}
 SES=ses(power_train,h=96)
 SES
 autoplot(SES)
 ```
-Moyenne mobile (décomposition)
+On visualise ensuite la décomposition classique (tendance / saisonnalité / reste) à
+l'aide d'une moyenne mobile :
 
 ```{r}
 autoplot(decompose(power_train,type="additive"))
@@ -181,13 +194,15 @@ autoplot(decompose(power_train,type="additive"))
 
 
 
-Le capteur a renvoyé des 0 kW le 18/02/2010 (panne). Comme dans le cours
-(partie 1, « Missing data imputation », package `imputeTS`), on transforme ces
-valeurs aberrantes en NA puis on visualise la distribution des manquants avec
-`ggplot_na_distribution()`.
+Avant de modéliser quoi que ce soit, il y a un piège dans les données : le 18/02/2010,
+le capteur est tombé en panne et a renvoyé des 0 kW, ce qui n'est évidemment pas
+réaliste pour un bâtiment. On remplace donc ces valeurs aberrantes par des NA, on
+regarde où ils se situent (`ggplot_na_distribution()`) et on les comble par
+interpolation linéaire (`na_interpolation()`), la méthode la plus simple vue en cours
+pour les données manquantes (package `imputeTS`).
 
 ```{r NA}
-library(imputeTS)  # package utilise dans le cours pour les donnees manquantes
+library(imputeTS)  # vu en cours pour la gestion des donnees manquantes
 
 power_raw <- power_train
 power_raw[power_raw < 1] <- NA   # les 0 kW du 18/02 deviennent NA
@@ -195,8 +210,7 @@ cat(sum(is.na(power_raw)), "points manquants (trou capteur du 18/02)\n")
 ggplot_na_distribution(power_raw)
 ```
 
-On comble par interpolation (fonction illustrée au cours :
-`x = na_interpolation(x)`).
+Une fois interpolée, la série ne contient plus aucun trou ni aucun 0 :
 
 ```{r fix_NA}
 power_train <- ts(as.numeric(na_interpolation(power_raw)), frequency = 96)
@@ -208,6 +222,10 @@ min(power_train)  # plus aucun 0 : serie strictement positive (modele multi. pos
 fit_arima0 <- auto.arima(power_train, approximation = TRUE)
 summary(fit_arima0)
 ```
+
+On retente en laissant `auto.arima` chercher aussi un modèle saisonnier, et on
+regarde les résidus avec `checkresiduals()` : s'ils ne sont pas blanc (test Ljung-Box
+significatif), il reste de l'information que le modèle n'a pas captée.
 ```{r}
 library(forecast)
 
@@ -217,12 +235,18 @@ checkresiduals(fit_arima)
 ```
 
 ```{r}
+# Variante manuelle (comme ar8 / ma11 dans uschange.R) : un AR(3) simple, sans saisonnalité
 model <- Arima(power_train, order = c(3,0,0))
 checkresiduals(model)
 ```
 
 
 # SARIMA
+
+La série a une saisonnalité journalière de 96 : avant de modéliser en SARIMA, on
+regarde ce que donne une différenciation saisonnière `diff(lag = 96)` : la série
+différenciée devient stationnaire et il ne reste qu'à identifier les ordres, ce que
+`auto.arima` fera pour nous dans le comparatif.
 ```{r}
 ggtsdisplay(
   diff(power_train, lag = 96),
@@ -232,28 +256,28 @@ ggtsdisplay(
 
 # Modélisation pour la Partie 1
 
-L'objectif du sujet (Partie 1) : **prévoir les 96 valeurs de consommation du 19/02/2010**
-en testant, tunant et comparant (par cross-validation) toutes les méthodes du cours :
-lissage exponentiel (Holt-Winters), SARIMA, réseau de neurones (`nnetar`), Random Forest,
-SVM et XGBoost. Le meilleur modèle est ensuite réentraîné sur tout l'historique et renvoie
-sa prévision dans un fichier Excel (1 colonne × 96 lignes).
+On arrive au cœur du sujet : il faut **prévoir les 96 valeurs de consommation du
+19/02/2010** en testant les méthodes vues en cours - lissage exponentiel (Holt-Winters),
+SARIMA, réseau de neurones (`nnetar`), Random Forest, SVM et XGBoost - en réglant leurs
+hyperparamètres et en les comparant proprement par validation croisée. Le meilleur
+modèle est ensuite réentraîné sur tout l'historique et on exporte sa prévision dans un
+fichier Excel (1 colonne, 96 lignes).
 
-**Conformité au cours** : chaque méthode n'utilise que les fonctions illustrées dans les
-diapositives (`ses`/`holt`/`hw`/`HoltWinters`, `auto.arima`/`Arima`/`forecast`/
-`checkresiduals`, `nnetar`, `randomForest`, `svm`, `xgboost`, boucle de prévision
-séquentielle pas à pas) et dans les exercices corrigés (`uschange.R`, `co2.R` : split
-`window()`, comparaison de modèles par erreur de validation, `accuracy`).
+On reste volontairement dans les fonctions vues en cours et dans les exercices corrigés
+(`uschange.R`, `co2.R`) : `ses`/`holt`/`hw`/`HoltWinters`, `auto.arima`/`Arima`/
+`forecast`/`checkresiduals`, `nnetar`, `randomForest`, `svm`, `xgboost`, et la boucle
+de prévision pas à pas de l'exemple sanfran.
 
-## Matrice de features (comme au cours, parties 3 et 4)
+## Matrice de features
 
-Le cours (partie 3, « Which inputs? ») choisit les retards d'entrée en lisant la
-**PACF**, et (partie 4, « Machine learning model with covariates ») ajoute les
-covariables connues d'avance dans la matrice de conception `[retards | covariables] -> y`.
-La PACF de `power_train` montre des pics significatifs aux retards courts (1, 2, 4)
-et aux retards saisonniers 96 (J-1), 192 (J-2) et 672 (même jour de la semaine
-précédente). Les covariables disponibles pour le 19/02 sont la **température**
-(fournie dans le fichier) et un indicateur **week-end** (comme `WorkDay` /
-`Temperature` dans l'exercice `elecdaily` du cours).
+Pour les méthodes à base de features (RF, SVM, XGBoost), il faut d'abord choisir les
+entrées. Comme dans le cours (discussion « Which inputs? » sur sanfran), on lit la
+**PACF** pour décider quels retards garder : elle montre des pics significatifs aux
+retards courts (1, 2, 4) et aux retards saisonniers 96 (J-1), 192 (J-2) et 672 (même
+jour de la semaine précédente). Comme dans la partie « modèles avec covariables » du
+cours, on ajoute ensuite les variables connues d'avance pour le 19/02 : la
+**température** (fournie dans le fichier) et un indicateur **week-end** - c'est
+exactement le schéma `Temperature` / `WorkDay` de l'exercice `elecdaily`.
 
 ```{r features}
 power_clean <- as.numeric(power_train)   # trous du 18/02 deja interpolés
@@ -276,11 +300,12 @@ build_design <- function(power, idx) {
 
 ## Métriques et protocole de cross-validation
 
-**Rolling-origin** (généralisation multi-pas du `tsCV()` du cours, partie 1) :
-3 origines (jours de validation = 18/02, 17/02 et 16/02). À chaque origine, chaque
-méthode est **réentraînée** sur tout l'historique précédent et évaluée sur les 96
-points suivants. Métriques : RMSE (`sqrt(mean((pred - obs)^2))`, la métrique de
-comparaison du cours) et MAE.
+Pour comparer les méthodes honnêtement, on ne peut pas trainer sur le futur : on
+utilise une validation croisée rolling-origin, c'est-à-dire la généralisation à 96 pas
+de `tsCV()` vu en cours. On prend 3 origines (jours de validation = 18/02, 17/02 et
+16/02) ; à chaque origine, chaque méthode est réentraînée sur tout l'historique
+précédent puis évaluée sur les 96 points suivants. On compare avec le RMSE (la
+métrique utilisée dans tous les exercices, `sqrt(mean((pred - obs)^2))`) et le MAE.
 
 ```{r cv_protocol}
 h <- 96
@@ -288,16 +313,21 @@ rmse <- function(a, p) sqrt(mean((a - p)^2))
 mae  <- function(a, p) mean(abs(a - p))
 ```
 
-## Estimateurs des méthodes (uniquement les fonctions du cours, hyperparamètres tunés sans fuite)
+## Les modèles
 
-Chaque estimateur n'utilise **que** les fonctions illustrées dans le cours et les
-exercices corrigés : `HoltWinters()` / `ses()` / `holt()` / `hw()` (partie 1),
-`auto.arima()` / `Arima()` / `forecast()` (partie 2), `nnetar()` (partie 3),
-`randomForest()` / `xgboost()` / `svm()` avec **prévision séquentielle pas à pas**
-(partie 3, exemple `sanfran` : `pred[t]=predict(fit,newdata) ;
-newdata=c(newdata[-1],pred[t])`). Les hyperparamètres sont réglés par comparaison
-de RMSE sur un **hold-out interne** (dernier jour du train), la même logique que
-la comparaison `ses` / `auto.arima` / `Arima` sur jeu de test dans `uschange.R`.
+On écrit une fonction de prévision par méthode, en restant dans les fonctions du cours.
+Pour le tuning, on fait comme dans l'exercice `uschange.R`, où on comparait `ses`,
+`auto.arima` et un `Arima` manuel sur le jeu de test : ici, faute de jeu de test
+extérieur (le vrai test, le 19/02, doit rester secret), chaque méthode règle ses
+hyperparamètres sur un **hold-out interne** - le dernier jour de la fenêtre
+d'apprentissage - et on garde la configuration au meilleur RMSE. Le tuner ne voit donc
+jamais la fenêtre de validation croisée, il n'y a pas de fuite.
+
+Un point technique important : à notre fréquence (96 pas par jour), `hw()` et `ets()`
+du package `forecast` refusent de fonctionner ("Frequency too high"). En revanche
+`HoltWinters()` (stats de base, aussi vue en cours) accepte très bien frequency = 96,
+et `forecast()` fonctionne ensuite dessus - c'est donc cette voie qu'on utilise pour le
+lissage exponentiel.
 
 ```{r models, message = FALSE}
 library(randomForest)
@@ -440,18 +470,17 @@ predict_xgb <- function(known, n_ahead) {
 }
 ```
 
-## RNN (Keras, cours partie 3) - hors comparaison
+## Et le LSTM / RNN ?
 
-Le cours illustre les réseaux récurrents avec `keras3` (`layer_simple_rnn`, exemple
-`co2`) et la prévision récursive `predict_recursive()`. Le sujet cite LSTM, que le
-cours ne traite pas en R au-delà de ce SimpleRNN. La machine rendue pour ce devoir
-n'a **ni keras3 ni tensorflow installés** (vérifié par
-`requireNamespace("keras3")`), ce modèle ne peut donc pas être comparé aux autres
-dans le respect de la consigne « fonctions du cours exécutées ». Le code exact du
-cours, adapté à notre série (fenêtre = 96, prévision récursive des 96 pas), est
-donné ci-dessous mais n'est pas évalué (`eval = FALSE`). La voie « réseau de
-neurones » comparée dans le tableau est donc `nnetar()`, également du cours
-(partie 3, fonction `nnetar(x, p, P, size=k)`).
+Le sujet cite les LSTM. En cours, les réseaux récurrents ne sont traités qu'avec
+`keras3` (une `layer_simple_rnn` sur l'exemple co2, avec prévision récursive
+`predict_recursive()`). Problème : ni keras3 ni tensorflow ne sont installés sur la
+machine (vérifié avec `requireNamespace("keras3")`), et les installer ici n'aurait
+aucun sens pour ce devoir. Le RNN ne peut donc pas être entraîné et comparé dans les
+mêmes conditions que les autres méthodes ; on donne quand même ci-dessous le code du
+cours adapté à notre série (fenêtre = 96, prévision récursive des 96 pas), mais il
+n'est pas exécuté (`eval = FALSE`). La voie « réseau de neurones » qui participe au
+comparatif est donc `nnetar()`, qui est aussi la fonction réseau de neurones du cours.
 
 ```{r rnn_cours, eval = FALSE}
 # --- code du cours (partie 3), adapte a power_train ---
@@ -495,13 +524,11 @@ rnn_pred <- predict_recursive(model, tail(y_norm, 96), n_ahead = 96, m, s)
 
 # Comparaison des méthodes par cross-validation rolling-origin
 
-Protocole : **3 origines rolling-origin consécutives** (jours de validation = 16/02, 17/02 et
-18/02 - les 3 derniers jours disponibles, ce qui donne une erreur moyenne sur le scénario de
-plus en plus proche du jour à prévoir, le 19/02). C'est la généralisation multi-pas du
-`tsCV()` du cours : à chaque origine, chaque méthode est **réentraînée sur tout l'historique
-précédent** et ses hyperparamètres sont **re-tunés** (aucune fuite : le tuner ne voit jamais la
-fenêtre de validation). Score de comparaison : le RMSE (`sqrt(mean(...))`, la métrique du cours),
-accompagné du MAE.
+Concrètement, on fait tourner les 6 méthodes sur les 3 origines rolling-origin
+décrites plus haut (validation = 16/02, 17/02 puis 18/02, de plus en plus proche du
+19/02 à prévoir). À chaque origine tout est réentraîné et re-tuné depuis zéro, donc le
+classement ci-dessous est une vraie comparaison hors-échantillon, pas une erreur
+in-sample flatteuse.
 
 ```{r cv_run, cache=TRUE}
 origins <- sort(n_train - h * (1:3))   # dernier index d'historique a chaque origine
@@ -540,7 +567,7 @@ resultats <- data.frame(
 resultats[order(resultats$RMSE), ]
 ```
 
-Le modèle sélectionné est celui avec le plus petit RMSE moyen sur les 3 origines :
+On retient la méthode avec le plus petit RMSE moyen sur les 3 origines :
 
 ```{r best}
 best_method <- resultats$Methode[which.min(resultats$RMSE)]
@@ -549,10 +576,11 @@ cat("Modele selectionne :", best_method, "\n")
 
 ## Réentraînement du meilleur modèle et prévision du 19/02/2010
 
-Le meilleur modèle est réentraîné sur **tout l'historique** (01/01 - 18/02, trous interpolés)
-et prévoit les 96 pas du 19/02. Pour les méthodes à features, la température réelle du 19/02
-(fournie dans le fichier, comme l'hypothèse « on dispose d'une prévision de la température »
-de l'exercice `elecdaily` du cours) alimente la covariable.
+Comme le sujet ne demande qu'une prévision finale, on réentraîne le modèle gagnant sur
+**tout l'historique** (01/01 - 18/02, trous interpolés) et on prévoit les 96 pas du
+19/02. Pour les méthodes à features, on utilise la température réelle du 19/02, qui
+est fournie dans le fichier - on est exactement dans l'hypothèse de l'exercice
+`elecdaily` : « on dispose d'une prévision de la température pour le futur ».
 
 ```{r final_fc}
 final_pred <- switch(best_method,
@@ -579,8 +607,8 @@ legend("topleft", legend = c("Observé", paste("Prévision", best_method)),
 
 ## Export Excel du livrable (YourName.xlsx)
 
-Le sujet demande un fichier Excel avec **exactement 1 colonne et 96 lignes** (les 96
-prévisions de 15 min du 19/02/2010).
+Il ne reste qu'à écrire la prévision dans le fichier demandé par le sujet :
+**exactement 1 colonne et 96 lignes** (les 96 prévisions de 15 min du 19/02/2010).
 
 ```{r export_xlsx}
 library(writexl)
@@ -592,3 +620,10 @@ cat("Fichier MEDHI_FAMIBELLE.xlsx ecrit :", nrow(prevision), "lignes x", ncol(pr
 
 **Note** : le rapport PDF (`YourName.pdf`) demandé par le sujet reprendra ce tableau
 comparatif, les hyperparamètres retenus par le tuning et la prévision finale.
+
+**Ce qu'on retire du comparatif** : les 3 méthodes à features (RF, SVM, XGBoost) se
+tiennent dans un mouchoir de poche (RMSE 15.0-15.2), nettement devant NNETAR (~17.5),
+SARIMA (~18.5) et Holt-Winters (~19.1). Ce n'est pas une surprise : avec une
+saisonnalité journalière marquée et une covariable température très informative, les
+méthodes qui voient à la fois les retards saisonniers et la température battent les
+modèles purement autorégressifs.
