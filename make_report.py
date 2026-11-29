@@ -339,8 +339,54 @@ pdf.body(
     "journee : la structure saisonniere est bien restituee."
 )
 
-# ---------------- 8. Limites ----------------
-pdf.h1("8. Limites et suites")
+# ---------------- 8. Partie 2 : WNN ----------------
+pdf.h1("8. Partie 2 : methode WNN et comparaison")
+pdf.body(
+    "La deuxieme partie du sujet demande d'implementer en R la methode WNN decrite en "
+    "Section 3.1 de Talavera-Llames et al. (2016) et de la comparer a la prevision precedente. "
+    "WNN est un previseur a plus proches voisins ponderes : la serie est decoupee en instances "
+    "(fenetre de lags passes, cible future), la requete est la derniere fenetre connue, et la "
+    "prevision est la moyenne ponderee des cibles des k voisins les plus proches, avec le poids "
+    "w = 1/d (Eq. 3). L'implementation, ecrite de zero sans dependance, reproduit a zero pres le "
+    "package de reference tsfknn de la meme equipe sur cinq configurations (MIMO / recursif, "
+    "pondere / moyenne, lags non contigus)."
+)
+pdf.body(
+    "La fonction est d'abord illustree sur la serie co2 demandee par le sujet (figure 8) : le "
+    "cycle annuel est bien reproduit, mais WNN reste sous la realite sur cette serie a forte "
+    "tendance - la methode predit par des niveaux deja observes et n'extrapole pas, limite connue "
+    "et assumee de la famille k-NN."
+)
+pdf.figure("img13.png", "Figure 8 - Exemple wnn_forecast() sur co2 (12 derniers mois en test).", 130)
+pdf.body(
+    "Sur Elec-train, les hyperparametres de WNN (fenetre de lags et k) sont regles par le meme "
+    "rolling-origin a trois origines. Le meilleur compromis : 384 lags (quatre jours de passe), "
+    "k = 10, strategie MIMO, RMSE moyen 15,45 kW (la variante recursive est legerement "
+    "derriere, 15,82 kW). Le tableau ci-dessous reprend la comparaison complete sur le strict "
+    "meme protocole :"
+)
+pdf.data_table(["Methode", "RMSE (kW)", "MAE (kW)", "MASE"],
+          [("RandomForest (Partie 1)", "15.11", "11.97", "1.418"),
+           ("WNN (4 jours, k = 10)", "15.45", "11.96", "1.416"),
+           ("STL+ETS", "17.69", "13.78", "1.632"),
+           ("SARIMA", "18.69", "14.83", "1.756"),
+           ("Naif saisonnier", "18.75", "14.96", "1.771")],
+          [54, 42, 42, 42], highlight_first=True)
+pdf.ln(3)
+pdf.body(
+    "WNN termine a 2 % du Random Forest en RMSE, avec un MAE et un MASE quasi identiques : les "
+    "deux methodes sont statistiquement equivalentes sur trois folds. C'est remarquable pour "
+    "WNN, qui n'utilise que les valeurs passees de la consommation - ni temperature, ni calendrier "
+    "explicite, la structure journaliere et hebdomadaire etant portee par les motifs eux-memes. "
+    "Le livrable Excel de la Partie 1 (RF) est conserve comme prediction officielle ; la "
+    "prevision WNN du 19/02 est fournie en parallele (MEDHI_FAMIBELLE_WNN.xlsx) et les deux "
+    "courbes sont tres proches (MAE inter-methodes 6,9 kW, figure 9)."
+)
+pdf.figure("img15.png", "Figure 9 - RMSE par origine de validation, WNN vs methodes de la Partie 1.", 130)
+pdf.figure("img14.png", "Figure 10 - Prevision WNN du 19/02 superposee a l'historique.", 130)
+
+# ---------------- 9. Limites ----------------
+pdf.h1("9. Limites et suites")
 pdf.bullet("Trois folds seulement : les ecarts entre XGBoost, SVM et STL+ETS restent dans la "
            "marge d'incertitude. Un rolling-origin plus long (6 a 10 origines) affinerait le choix.")
 pdf.bullet("Le trou du 18/02 est interpole : le jour de validation le plus proche du jour cible "
