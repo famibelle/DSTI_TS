@@ -15,5 +15,8 @@ Cours/
 Part2_files/
 Part2_WNN_files/
 
+# Tangle de knitr (regenerable via knitr::purl)
+Part1_Elec_forecast.R
+
 # Texte extrait des PDF (regenerable via pdftotext)
 Time Series Assignment.txt
