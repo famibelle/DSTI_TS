@@ -1,0 +1,18 @@
+# Environnement Python (1,1 Go, regenerable via requirements)
+.venv/
+
+# Artefacts de session R
+.Rhistory
+.RData
+Rplots.pdf
+
+# Supports de cours (PDF du prof, pas notre production)
+Cours/
+
+# Sorties generees par knitr (regenerables via rmarkdown::render)
+*.html
+*_cache/
+Part2_files/
+
+# Texte extrait des PDF (regenerable via pdftotext)
+Time Series Assignment.txt

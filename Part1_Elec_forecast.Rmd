@@ -1,0 +1,501 @@
+---
+title: "Lecture de Elec-train.xlsx"
+author: ""
+date: "2026-09-27"
+output: html_document
+---
+
+
+## 1. Chargement des packages
+
+Le package `readxl` est nécessaire pour lire le fichier Excel, `forecast` et `ggplot2` pour les
+graphiques de séries temporelles (`ggseasonplot`, `autoplot`, ...) utilisés dès la section suivante.
+Si un package manque, installer avec `install.packages("readxl")`, etc.
+
+```{r packages, message = FALSE}
+# Bibliotheques utilisateur (installees dans ~/R/libs, non inscriptible systeme)
+.libPaths(c("~/R/libs", .libPaths()))
+library(readxl)
+library(forecast)
+library(ggplot2)
+```
+
+## 2. Lecture du fichier Excel
+
+```{r lecture, cache=FALSE}
+chemin_fichier <- "Elec-train.xlsx"
+
+# Lister les feuilles du classeur
+elec_train <- read_excel(chemin_fichier)
+elec_train
+```
+
+## 3. Dimensions des données
+
+```{r dimensions}
+cat("Lignes :", nrow(elec_train), "\n")
+cat("Colonnes :", ncol(elec_train), "\n")
+```
+
+## 4. Types des colonnes
+
+```{r structure}
+str(elec_train)
+```
+
+## 5. Statistiques descriptives
+
+```{r summary}
+summary(elec_train)
+```
+
+```{r}
+ # ---- 1. Chargement ----
+  elec_train <- read_excel("Elec-train.xlsx")
+
+  # ---- 2. Correction du Timestamp ----
+  # Piège : dans le fichier, la 1re cellule est une vraie date Excel (donc lue comme
+  # le nombre de série "40179.05..."), toutes les autres sont du texte "M/J/AAAA H:MM".
+  # read_excel() renvoie donc une colonne character mélangeant les deux formats.
+  parse_ts <- function(x) {
+    is_serial <- grepl("^[0-9.]+$", x)
+    out <- as.POSIXct(rep(NA_real_, length(x)), origin = "1970-01-01", tz = "UTC")
+    out[is_serial]  <- as.POSIXct(as.numeric(x[is_serial]) * 86400, origin = "1899-12-30", tz = "UTC")
+    out[!is_serial] <- as.POSIXct(x[!is_serial], format = "%m/%d/%Y %H:%M", tz = "UTC")
+    out
+  }
+  elec_train$Timestamp <- parse_ts(elec_train$Timestamp)
+
+  # Vérification : pas de NA, pas de trous, régularité 15 min
+  sum(is.na(elec_train$Timestamp))
+  table(diff(as.numeric(elec_train$Timestamp)))  # doit valoir 900 partout
+  range(elec_train$Timestamp)
+
+  # ---- 3. Construction des séries temporelles ----
+  # 15 min -> 96 points/jour -> frequence = 96 pour la saisonnalité journaliere
+  power_ts <- ts(elec_train$`Power (kW)`, frequency = 96)
+  temp_ts  <- ts(elec_train$`Temp (C°)`,  frequency = 96)
+
+  # ---- 4. Plot des deux variables ----
+  par(mfrow = c(2, 1), mar = c(3, 4, 2, 1))
+  plot(elec_train$Timestamp, elec_train$`Power (kW)`, type = "l", col = "steelblue",
+       xlab = "", ylab = "Power (kW)", main = "Consommation électrique (kW)")
+  plot(elec_train$Timestamp, elec_train$`Temp (C°)`, type = "l", col = "firebrick",
+       xlab = "", ylab = "Temp (°C)", main = "Température extérieure (°C)")
+  par(mfrow = c(1, 1))
+```
+
+```{r}
+# ---- Consommation électrique (kW) ----
+
+ggseasonplot(power_ts, polar=TRUE) +
+  ggtitle("Consommation électrique (kW) - profil journalier") +
+  xlab("Heure de la journée (pas de 15 min)") +
+  ylab("Power (kW)")
+```
+
+```{r}
+# ---- Température extérieure (°C) ----
+ggseasonplot(temp_ts, polar=TRUE) +
+  ggtitle("Température extérieure (°C) - profil journalier") +
+  xlab("Heure de la journée (pas de 15 min)") +
+  ylab("Temp (°C)")
+```
+
+
+
+
+
+
+## 6. ACF et PACF de la variable Power (kw)
+
+On extrait la colonne `Power (kw)` (recherche insensible à la casse et aux espaces).
+Les graphiques ACF et PACF sont calculés avec le package `stats` (`acf()`, `pacf()`).
+
+```{r acf}
+library(stats)
+n_train <- sum(!is.na(elec_train$`Power (kW)`))
+
+power_train <- ts(elec_train$`Power (kW)`[1:n_train], frequency = 96)
+  acf_power <- acf(
+    power_train, 
+    type = "cov", 
+    plot = TRUE,
+    main = "ACF (covariance) - Power (kW)"
+  )
+```
+```{r pacf}
+pacf_power <- pacf(
+  power_train, plot = TRUE,
+  main = "PACF - Power (kW)"
+)
+```
+
+
+
+Le test de Box-Pierce vérifie si la série temporelle est autocorrélée ou non.
+```{r Boxtest}
+Box.test(power_train,lag=2*96,type="Box-Pierce")
+```
+
+p-value ≈ 0, on rejette H0 (l'hypothèse de bruit blanc). power_train est très fortement autocorrélée
+
+
+# Lissage exponentiel
+```{r SES}
+SES=ses(power_train,h=96)
+SES
+autoplot(SES)
+```
+Moyenne mobile (décomposition)
+
+```{r}
+autoplot(decompose(power_train,type="additive"))
+```
+
+
+
+```{r NA}
+library(ggplot2)
+
+# fenêtre de contexte : quelques heures avant/après le trou
+idx_trou   <- which(elec_train$`Power (kW)` == 0)
+idx_debut  <- min(idx_trou) - 20   # ~5h avant
+idx_fin    <- max(idx_trou) + 20   # ~5h après
+
+zoom <- elec_train[idx_debut:idx_fin, ]
+
+ggplot(zoom, aes(x = Timestamp, y = `Power (kW)`)) +
+  geom_line(color = "steelblue") +
+  geom_point(aes(color = `Power (kW)` == 0), size = 1.5) +
+  scale_color_manual(values = c("steelblue", "red"), guide = "none") +
+  ggtitle("Zoom sur le trou de données - 18/02/2010",
+          subtitle = paste(sum(idx_trou > 0), "points à 0 kW détectés")) +
+  ylab("Power (kW)") + xlab(NULL)
+```
+
+
+```{r fix_NA}
+power_train[power_train < 1] <- NA
+power_train <- na.interp(power_train)
+```
+
+```{r}
+# Premier modele de reference : ARIMA automatiquement selectionne (auto.arima)
+fit_arima0 <- auto.arima(power_train, approximation = TRUE)
+summary(fit_arima0)
+```
+```{r}
+library(forecast)
+
+fit_arima <- auto.arima(power_train, seasonal = TRUE, approximation = TRUE)
+summary(fit_arima)
+checkresiduals(fit_arima)
+```
+
+```{r}
+model <- Arima(power_train, order = c(3,0,0))
+checkresiduals(model)
+```
+
+
+# SARIMA
+```{r}
+ggtsdisplay(
+  diff(power_train, lag = 96),
+  main = "Power (kW) - différenciée saisonnière (lag 96)"
+  )
+```
+
+# Modélisation pour la Partie 1
+
+L'objectif du sujet (Partie 1) : **prévoir les 96 valeurs de consommation du 19/02/2010**
+en testant, tunant et comparant (par cross-validation) toutes les méthodes du cours :
+lissage exponentiel, SARIMA, réseau de neurones, LSTM, XGBoost, Random Forest, SVM.
+Le meilleur modèle est ensuite réentraîné sur tout l'historique et renvoie sa prévision
+dans un fichier Excel (1 colonne × 96 lignes).
+
+## Matrice de features
+
+Les méthodes à base de features (RF, SVM, XGBoost, LSTM) utilisent la température
+(exogène connue pour le 19/02), des termes calendaires, des termes de Fourier
+(saisonnalité journalière 96 et hebdomadaire 672) et des retards `lag96` (J-1),
+`lag168` (J-2), `lag336` (J-4, même jour de la semaine).
+
+```{r features}
+power_clean <- as.numeric(power_train)   # trous du 18/02 deja interpolés
+power_full  <- c(power_clean, rep(NA, nrow(elec_train) - n_train))  # + 96 NA du 19/02
+
+df <- data.frame(
+  Timestamp = elec_train$Timestamp,
+  Power     = power_full,
+  Temp      = elec_train$`Temp (C°)`
+)
+df$hour    <- as.numeric(format(df$Timestamp, "%H")) + as.numeric(format(df$Timestamp, "%M")) / 60
+df$dow     <- factor(weekdays(df$Timestamp),
+                     levels = c("Monday","Tuesday","Wednesday","Thursday","Friday","Saturday","Sunday"))
+df$dow_n   <- as.numeric(df$dow)
+df$weekend <- as.numeric(format(df$Timestamp, "%u") %in% c("6", "7"))
+
+# Termes de Fourier calcules a la main (periodicites 96 = journalier, 672 = hebdo)
+mk_fourier <- function(t) {
+  out <- as.data.frame(lapply(1:3, function(k) cbind(cos(2 * pi * k * t / 96), sin(2 * pi * k * t / 96))))
+  colnames(out) <- paste0(c("cos", "sin"), rep(1:3, each = 2))
+  wb <- as.data.frame(lapply(1:2, function(k) cbind(cos(2 * pi * k * t / 672), sin(2 * pi * k * t / 672))))
+  colnames(wb) <- paste0(c("wcos", "wsin"), rep(1:2, each = 2))
+  cbind(out, wb)
+}
+Fmat <- mk_fourier(seq_len(nrow(df)))
+fourier_names <- colnames(Fmat)
+df <- cbind(df, Fmat)
+
+df$lag96  <- c(rep(NA, 96),  head(df$Power, -96))
+df$lag168 <- c(rep(NA, 168), head(df$Power, -168))
+df$lag336 <- c(rep(NA, 336), head(df$Power, -336))
+
+feat_num <- c("Temp", "hour", "dow_n", "weekend", fourier_names, "lag96", "lag168", "lag336")
+```
+
+## Métriques et protocole de cross-validation
+
+**Rolling-origin** : 3 origines (jours de validation = 18/02, 11/02 et 04/02). À chaque
+origine, chaque méthode est **réentraînée** sur tout l'historique précédent et évaluée sur
+les 96 points suivants. Le MASE est normalisé par l'erreur du naïve saisonnier (lag 96)
+calculée sur le train.
+
+```{r cv_protocol}
+h <- 96
+rmse <- function(a, p) sqrt(mean((a - p)^2))
+mae  <- function(a, p) mean(abs(a - p))
+mase <- function(a, p, y_tr) mae(a, p) / mean(abs(diff(y_tr, lag = 96)))
+```
+
+## Estimateurs des méthodes (hyperparamètres tunés, sans fuite)
+
+```{r models, message = FALSE}
+library(randomForest)
+library(e1071)
+library(xgboost)
+library(nnet)
+
+# --- Lissage exponentiel : STL + ETS (composantes choisies automatiquement par AIC) ---
+predict_stlets <- function(y, h) {
+  s   <- stl(y, s.window = "periodic", robust = TRUE)
+  det <- as.numeric(y - s$time.series[, "seasonal"])
+  fit <- forecast::ets(ts(det, frequency = 1), model = "ZZZ")  # selection ETS par AIC'
+  as.numeric(forecast(fit, h = h)$mean) + as.numeric(tail(s$time.series[, "seasonal"], h))
+}
+
+# --- SARIMA : ordre auto.arima (selection par AICc) ---
+predict_sarima <- function(y, h) {
+  fit <- auto.arima(y, seasonal = TRUE, approximation = TRUE)
+  cat("  auto.arima :", paste(format(fit$arma), collapse = "/"), "AICc =", round(AIC(fit)), "\n")
+  as.numeric(forecast(fit, h = h)$mean)
+}
+
+# --- NNETAR : p = 36 retards non saisonniers (9 h) + P = 1 retard saisonnier (J-1).
+#     Le nombre de noeuds (10 / 20) est choisi par hold-out interne (dernier jour du
+#     train) : l'erreur in-sample baisserait toujours avec plus de noeuds (sur-apprentissage),
+#     d'ou une validation separee. (lags de y pilotes par p/P uniquement.) ---
+predict_nnetar <- function(y, h) {
+  n <- length(y)
+  y_sub <- window(y, end = time(y)[n - h])       # train interne
+  y_val <- window(y, start = time(y)[n - h + 1]) # validation interne (96 pts)
+  val_rmse <- sapply(c(10, 20), function(nn) {
+    set.seed(123)
+    f <- nnetar(y_sub, p = 36, P = 1, n.nodes = nn, decay = 0.1, maxit = 500)
+    rmse(as.numeric(y_val), as.numeric(forecast(f, h = h)$mean))
+  })
+  nn_best <- c(10, 20)[which.min(val_rmse)]
+  cat("  nnetar n.nodes =", nn_best, "(val RMSE:", paste(round(val_rmse, 2), collapse = "/"), ")\n")
+  set.seed(123)
+  fit <- nnetar(y, p = 36, P = 1, n.nodes = nn_best, decay = 0.1, maxit = 500)
+  as.numeric(forecast(fit, h = h, level = 80)$mean)
+}
+
+# --- Random Forest : mtry regle par erreur OOB (equivalent CV du package) ---
+predict_rf <- function(tr, te) {
+  Xtr <- tr[, feat_num]; ytr <- tr$Power; Xte <- te[, feat_num]
+  grid <- unique(pmax(1, round(seq(2, ncol(Xtr), length.out = 6))))
+  oob <- sapply(grid, function(m) {
+    set.seed(123)
+    r <- randomForest(Xtr, ytr, mtry = m, ntree = 300)
+    sqrt(mean((r$predicted - ytr)^2))
+  })
+  set.seed(123)
+  rf <- randomForest(Xtr, ytr, mtry = grid[which.min(oob)], ntree = 500)
+  cat("  rf mtry =", grid[which.min(oob)], "\n")
+  as.numeric(predict(rf, Xte))
+}
+
+# --- SVM (RBF) : cost / gamma regles par tune() (5-fold, features scalees) ---
+predict_svm <- function(tr, te) {
+  set.seed(123)
+  dat <- data.frame(tr[, feat_num], y = tr$Power)
+  tst <- tune(svm, y ~ ., data = dat, kernel = "radial", scale = TRUE, k.folds = 5,
+              ranges = list(cost = c(1, 10, 100), gamma = c(0.01, 0.1)))
+  cat("  svm best :", paste(names(tst$best.parameters), tst$best.parameters, sep = "=", collapse = " "), "\n")
+  as.numeric(predict(tst$best.model, newdata = data.frame(te[, feat_num]), scale = TRUE))
+}
+
+# --- XGBoost : grid max_depth / eta reglee par xgb.cv 5-fold + early stopping ---
+predict_xgb <- function(tr, te) {
+  dtrain <- xgb.DMatrix(as.matrix(tr[, feat_num]), label = tr$Power)
+  dtest  <- xgb.DMatrix(as.matrix(te[, feat_num]))
+  grid <- expand.grid(max_depth = c(3, 6), eta = c(0.05, 0.2))
+  best <- NULL
+  for (i in seq_len(nrow(grid))) {
+    set.seed(123)
+    cv <- xgb.cv(params = list(objective = "reg:squarederror",
+                               max_depth = grid$max_depth[i], eta = grid$eta[i]),
+                 data = dtrain, nrounds = 300, nfold = 5,
+                 early_stopping_rounds = 20, verbose = 0)
+    # xgboost >= 3.x : plus de best_iteration -> which.min sur le log du CV
+    r   <- min(cv$evaluation_log$test_rmse_mean)
+    n_b <- cv$evaluation_log$iter[which.min(cv$evaluation_log$test_rmse_mean)]
+    if (is.null(best) || r < best$rmse) {
+      best <- list(rmse = r, n = n_b, md = grid$max_depth[i], eta = grid$eta[i])
+    }
+  }
+  cat("  xgb best : max_depth =", best$md, " eta =", best$eta, " nrounds =", best$n, "\n")
+  set.seed(123)
+  m <- xgb.train(params = list(objective = "reg:squarederror",
+                               max_depth = best$md, eta = best$eta),
+                 data = dtrain, nrounds = best$n)
+  as.numeric(predict(m, dtest))
+}
+```
+
+## LSTM (PyTorch via reticulate)
+
+LSTM **seq2seq** (encodeur : 7 jours d'historique 15 min ; décodeur : 96 pas futurs
+avec exogènes connues — température + termes de Fourier), implémenté dans
+`lstm_module.py` et appelé depuis R via `reticulate` (venv Python du projet, torch CPU).
+
+```{r lstm_setup, message = FALSE}
+library(reticulate)
+use_python("/mnt/c/Users/MedhiFAMIBELLE/SourceCode/DSTI_TS/.venv/bin/python", required = TRUE)
+source_python("lstm_module.py")
+
+predict_lstm <- function(idx_tr, idx_te) {
+  as.numeric(fit_predict_lstm(
+    power          = df$Power[idx_tr],
+    temp           = df$Temp[idx_tr],
+    fourier        = as.matrix(df[idx_tr, fourier_names]),
+    temp_future    = df$Temp[idx_te],
+    fourier_future = as.matrix(df[idx_te, fourier_names]),
+    hist_len = 168, horizon = h, hidden = 64, epochs = 60, stride = 12, seed = 123
+  ))
+}
+```
+
+# Comparaison des méthodes par cross-validation rolling-origin
+
+Protocole : **3 origines rolling-origin consecutive** (jours de validation = 16/02, 17/02 et
+18/02 — les 3 derniers jours disponibles, ce qui donne une erreur moyenne sur le scénario de
+plus en plus proche du jour à prévoir, le 19/02). À chaque origine, chaque
+méthode est **réentraînée sur tout l'historique précédent** et ses hyperparamètres sont
+**re-tunés** (aucune fuite : le tuner ne voit jamais la fenêtre de validation). Scores :
+RMSE, MAE et MASE (normalisé par l'erreur du naïve saisonnier lag 96 du train).
+
+```{r cv_run, cache=TRUE}
+origins <- sort(n_train - h * (1:3))   # dernier index d'historique a chaque origine
+methods <- c("STL+ETS", "SARIMA", "NNETAR", "LSTM", "RandomForest", "SVM", "XGBoost")
+
+score <- array(NA_real_, dim = c(length(methods), length(origins), 3),
+               dimnames = list(methods,
+                               format(elec_train$Timestamp[origins + 1], "%d/%m"),
+                               c("RMSE", "MAE", "MASE")))
+
+for (j in seq_along(origins)) {
+  o      <- origins[j]
+  tr_idx <- seq_len(o)
+  te_idx <- (o + 1):(o + h)
+  y_tr   <- power_clean[tr_idx]
+  tr     <- df[tr_idx, ]
+  tr     <- tr[stats::complete.cases(tr[, c("Power", feat_num)]), ]
+  te     <- df[te_idx, ]
+  y_va   <- te$Power
+  denom  <- mean(abs(diff(y_tr, lag = 96)))   # denominator du MASE (naif saisonnier)
+  cat("== Origine", j, ":", format(elec_train$Timestamp[te_idx[1]], "%d/%m/%Y"), "==\n")
+
+  preds <- list(
+    "STL+ETS"      = predict_stlets(ts(y_tr, frequency = 96), h),
+    "SARIMA"       = predict_sarima(ts(y_tr, frequency = 96), h),
+    "NNETAR"       = predict_nnetar(ts(y_tr, frequency = 96), h),
+    "LSTM"         = predict_lstm(tr_idx, te_idx),
+    "RandomForest" = predict_rf(tr, te),
+    "SVM"          = predict_svm(tr, te),
+    "XGBoost"      = predict_xgb(tr, te)
+  )
+  for (m in methods) {
+    score[m, j, "RMSE"] <- rmse(y_va, preds[[m]])
+    score[m, j, "MAE"]  <- mae(y_va, preds[[m]])
+    score[m, j, "MASE"] <- mae(y_va, preds[[m]]) / denom
+  }
+}
+
+resultats <- data.frame(
+  Methode = methods,
+  RMSE    = sapply(methods, function(m) mean(score[m, , "RMSE"], na.rm = TRUE)),
+  MAE     = sapply(methods, function(m) mean(score[m, , "MAE"],  na.rm = TRUE)),
+  MASE    = sapply(methods, function(m) mean(score[m, , "MASE"], na.rm = TRUE))
+)
+resultats[order(resultats$RMSE), ]
+```
+
+Le modèle sélectionné est celui avec le plus petit RMSE moyen sur les 3 folds :
+
+```{r best}
+best_method <- resultats$Methode[which.min(resultats$RMSE)]
+cat("Modele selectionne :", best_method, "\n")
+```
+
+## Réentraînement du meilleur modèle et prévision du 19/02/2010
+
+Le meilleur modèle est réentraîné sur **tout l'historique** (01/01 - 18/02, trous interpolés)
+et prévoit les 96 pas du 19/02 en utilisant la température réelle de ce jour (fournie).
+
+```{r final_fc}
+tr_final <- df[seq_len(n_train), ]
+tr_final <- tr_final[stats::complete.cases(tr_final[, c("Power", feat_num)]), ]
+te_final <- df[(n_train + 1):(n_train + h), ]   # le 19/02 : features connues, Power = NA
+
+final_pred <- switch(best_method,
+  "STL+ETS"      = predict_stlets(power_train, h),
+  "SARIMA"       = predict_sarima(power_train, h),
+  "NNETAR"       = predict_nnetar(power_train, h),
+  "LSTM"         = predict_lstm(seq_len(n_train), (n_train + 1):(n_train + h)),
+  "RandomForest" = predict_rf(tr_final, te_final),
+  "SVM"          = predict_svm(tr_final, te_final),
+  "XGBoost"      = predict_xgb(tr_final, te_final)
+)
+final_pred <- pmax(final_pred, 0)   # une consommation ne peut pas etre negative
+```
+
+```{r plot_final}
+zoom7 <- elec_train[(n_train - 7 * 96 + 1):(n_train + 96), ]
+plot(zoom7$Timestamp, zoom7$`Power (kW)`, type = "l", col = "steelblue",
+     xlab = "", ylab = "Power (kW)",
+     main = paste("Historique (7 derniers jours) et prevision 19/02 -", best_method))
+lines(elec_train$Timestamp[(n_train + 1):(n_train + 96)], final_pred, type = "o",
+      pch = 16, col = "firebrick", lwd = 2)
+legend("topleft", legend = c("Observé", paste("Prévision", best_method)),
+       col = c("steelblue", "firebrick"), lty = 1, lwd = 2, bty = "n")
+```
+
+## Export Excel du livrable (YourName.xlsx)
+
+Le sujet demande un fichier Excel avec **exactement 1 colonne et 96 lignes** (les 96
+prévisions de 15 min du 19/02/2010).
+
+```{r export_xlsx}
+library(writexl)
+prevision <- data.frame(Power_kW_19_02_2010 = round(final_pred, 1))
+stopifnot(nrow(prevision) == 96, ncol(prevision) == 1)
+write_xlsx(prevision, "MEDHI_FAMIBELLE.xlsx")   # renommer "YourName.xlsx" selon consigne
+cat("Fichier MEDHI_FAMIBELLE.xlsx ecrit :", nrow(prevision), "lignes x", ncol(prevision), "colonne\n")
+```
+
+**Note** : le rapport PDF (`YourName.pdf`) demandé par le sujet reprendra ce tableau
+comparatif, les hyperparamètres retenus par le tuning et la prévision finale.

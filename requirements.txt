@@ -1,0 +1,6 @@
+# Environnement Python utilise par reticulate pour la LSTM (Partie 1)
+# python -m venv .venv && .venv/bin/pip install -r requirements.txt
+# NB: numpy < 2 est requis (reticulate est binarise contre NumPy 1.x).
+numpy<2
+torch  # installe la variante CPU via : pip install torch --index-url https://download.pytorch.org/whl/cpu
+fpdf2  # generation du rapport PDF (make_report.py)
