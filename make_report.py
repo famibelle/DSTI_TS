@@ -1,5 +1,6 @@
-# Genere MEDHI_FAMIBELLE.pdf - rapport court (Partie 1) a partir des resultats du rendu
-# Part1_Elec_forecast.Rmd (tableau comparatif CV + figures extraites de Part1_Elec_forecast.html).
+# Génère MEDHI_FAMIBELLE.pdf - rapport court (Parties 1 et 2) à partir des rendus
+# Part1_Elec_forecast.Rmd et Part2_WNN.Rmd (tableaux CV + figures extraites des HTML).
+# Les figures doivent d'abord être copiees dans figures/ (img01..img15).
 # Usage : .venv/bin/python make_report.py
 
 import os
@@ -15,25 +16,24 @@ ACCENT = (31, 78, 121)
 LIGHT = (240, 245, 250)
 GREY = (110, 118, 129)
 
-# --- Resultats du rendu Elec_train.Rmd (chunk cv_run / best) ---
+# --- Résultats du rendu Part1_Elec_forecast.Rmd (chunks cv_* / cv_summary / best) ---
+# RMSE (kW) par jour de validation (16/02, 17/02, 18/02), puis moyennes RMSE (kW) et MAPE (%).
 RESULTATS = [
-    ("RandomForest", 15.109, 11.972, 1.418),
-    ("XGBoost (tune)", 16.748, 12.828, 1.519),
-    ("SVM (tune)", 17.524, 13.336, 1.580),
-    ("STL + ETS", 17.691, 13.784, 1.632),
-    ("NNETAR", 17.982, 14.120, 1.670),
-    ("SARIMA", 18.689, 14.834, 1.756),
-    ("LSTM", 22.451, 16.010, 1.894),
+    ("NNETAR",       "17.42", "13.92", "20.42", "17.25", "6.20"),
+    ("SARIMA",       "20.02", "13.58", "20.82", "18.14", "6.41"),
+    ("RandomForest", "20.15", "19.19", "20.46", "19.93", "6.34"),
+    ("SVM",          "19.94", "20.14", "22.30", "20.80", "6.73"),
+    ("Holt-Winters", "16.87", "31.78", "18.44", "22.36", "8.68"),
+    ("XGBoost",      "20.06", "36.40", "30.49", "28.98", "8.05"),
 ]
 
 TUNING = [
-    ("STL + ETS", "s.window periodique (STL robuste), composantes ETS par AIC'"),
-    ("SARIMA", "auto.arima saisonnier -> ARIMA(5,0,0)(0,1,0)[96], AICc"),
-    ("NNETAR", "p=36, P=1 ; n.nodes 10/20 choisis sur hold-out interne -> 10"),
-    ("LSTM", "seq2seq PyTorch, hidden=64, 2 couches, 60 epochs, Adam 1e-3"),
-    ("RandomForest", "ntree=500 ; mtry par erreur OOB -> 8"),
-    ("SVM (RBF)", "tune() 5-fold sur cost/gamma -> cost=10, gamma=0.1"),
-    ("XGBoost", "xgb.cv 5-fold + early stopping -> max_depth=6, eta=0.05-0.2"),
+    ("Holt-Winters", "HoltWinters saisonnier additif ; alpha, beta, gamma estimés par la fonction"),
+    ("SARIMA", "auto.arima avec covariables (Temp + jours), AICc ; référence univariée ARIMA(5,0,0)(0,1,0)[96], Box-Cox lambda = 0,50"),
+    ("NNETAR", "nnetar avec covariables ; p = ordre AR de la série désaisonnalisée, P = 1, repeats = 20"),
+    ("RandomForest", "randomForest en régression, réglages par défaut (ntree = 500, mtry = p/3) ; prévision récursive pas à pas"),
+    ("SVM (RBF)", "e1071::svm noyau RBF, cost/gamma par défaut ; newdata passé en matrice (un vecteur renvoie une prédiction de longueur 0)"),
+    ("XGBoost", "max_depth = 10, eta = 0,5, nrounds = 100, reg:squarederror (réglages du cours sanfran)"),
 ]
 
 
@@ -43,7 +43,7 @@ class Report(FPDF):
             return
         self.set_font("DejaVu", "I", 8)
         self.set_text_color(*GREY)
-        self.cell(0, 6, "Time Series Forecasting - Partie 1 : prevision de la consommation electrique",
+        self.cell(0, 6, "Time Series Forecasting - Prévision de la consommation électrique (Parties 1 et 2)",
                   align="L")
         self.ln(9)
 
@@ -151,11 +151,11 @@ pdf.add_page()
 pdf.ln(50)
 pdf.set_font("DejaVu", "B", 22)
 pdf.set_text_color(*ACCENT)
-pdf.multi_cell(0, 12, "Prevision de la consommation\nelectrique d'un batiment", align="C")
+pdf.multi_cell(0, 12, "Prévision de la consommation\nelectrique d'un bâtiment", align="C")
 pdf.ln(4)
 pdf.set_font("DejaVu", "", 13)
 pdf.set_text_color(20, 24, 28)
-pdf.cell(0, 8, "Rapport - Partie 1 : comparaison de methodes de prevision",
+pdf.cell(0, 8, "Rapport - Comparaison de méthodes de prévision (Parties 1 et 2)",
          align="C", new_x="LMARGIN", new_y="NEXT")
 pdf.ln(10)
 pdf.set_draw_color(*ACCENT)
@@ -167,235 +167,225 @@ pdf.cell(0, 8, "Medhi FAMIBELLE", align="C", new_x="LMARGIN", new_y="NEXT")
 pdf.set_font("DejaVu", "", 10)
 pdf.set_text_color(*GREY)
 pdf.cell(0, 6, "DSTI - Time Series Forecasting", align="C", new_x="LMARGIN", new_y="NEXT")
-pdf.cell(0, 6, "29 novembre 2026", align="C", new_x="LMARGIN", new_y="NEXT")
+pdf.cell(0, 6, "30 novembre 2026", align="C", new_x="LMARGIN", new_y="NEXT")
 pdf.ln(16)
 pdf.set_text_color(20, 24, 28)
 pdf.set_font("DejaVu", "", 9.5)
 pdf.set_fill_color(*LIGHT)
 pdf.multi_cell(0, 5.5,
-               "Resume - Sept methodes de prevision (lissage exponentiel, SARIMA, reseau de "
-               "neurones recurrent, LSTM, Random Forest, SVM, XGBoost) sont entrainees, "
-               "reglees par validation croisee puis comparees sur une validation glissante "
-               "(rolling-origin) a trois origines. Le Random Forest arrive en tete (RMSE = 15,11 kW) "
-               "et est retenu pour produire la prevision des 96 pas de 15 minutes du 19/02/2010, "
-               "livree dans MEDHI_FAMIBELLE.xlsx.",
+               "Résumé - Six méthodes de prévision (Holt-Winters, SARIMA avec covariables, "
+               "réseau de neurones NNETAR, Random Forest, SVM, XGBoost) sont entraînées et "
+               "comparées par validation glissante (rolling-origin) à trois origines. Le NNETAR "
+               "avec covariables arrive en tête (RMSE = 17,25 kW) et produit la prévision des "
+               "96 pas de 15 minutes du 19/02/2010, livrée dans MEDHI_FAMIBELLE.xlsx. La "
+               "Partie 2 implémente en R la méthode WNN de Talavera-Llames et al. (2016) : "
+               "réglée par le même protocole, elle atteint 15,42 kW, à moins d'un kilowatt du "
+               "Random Forest de la comparaison finale (14,64 kW).",
                align="J", border=0, fill=True)
 
-# ---------------- 1. Donnees ----------------
+# ---------------- 1. Données----------------
 pdf.add_page()
-pdf.h1("1. Donnees et objectif")
+pdf.h1("1. Données et objectif")
 pdf.body(
-    "Le fichier Elec-train.xlsx contient la consommation electrique (kW) et la temperature "
-    "exterieure (degres C) d'un batiment, mesurees toutes les 15 minutes. L'historique exploitable "
+    "Le fichier Elec-train.xlsx contient la consommation électrique (kW) et la température "
+    "extérieure (degrés C) d'un bâtiment, mesurées toutes les 15 minutes. L'historique exploitable "
     "pour la consommation va du 01/01/2010 01:15 au 18/02/2010 23:45, soit 4 699 observations ; "
-    "les 96 lignes suivantes (le 19/02/2010) ont leur consommation manquante mais leur temperature "
-    "connue. L'objectif du sujet est de prevoir ces 96 valeurs de consommation."
+    "les 96 lignes suivantes (le 19/02/2010) ont leur consommation manquante mais leur température "
+    "connue. L'objectif du sujet est de prévoir ces 96 valeurs de consommation."
 )
 pdf.body(
-    "Avec un echantillonnage de 15 minutes, la frequence journaliere vaut 96 pas : c'est la periode "
-    "saisonniere retenue pour toutes les methodes. Deux particularites du fichier ont du etre "
-    "traitees explicitement :"
+    "Avec un échantillonnage de 15 minutes, la fréquence journalière vaut 96 pas : c'est la période "
+    "saisonnière retenue pour toutes les méthodes. Deux particularités du fichier ont du être "
+    "traitées explicitement :"
 )
-pdf.bullet("La premiere cellule de la colonne Timestamp est une vraie date Excel (lue comme le "
+pdf.bullet("La première cellule de la colonne Timestamp est une vraie date Excel (lue comme le "
            "nombre 40179,05...) alors que les suivantes sont du texte au format m/j/aaaa h:mm. "
-           "Un parseur dedie convertit les deux formats en POSIXct.")
-pdf.bullet("Le 18/02/2010, la consommation presente un trou materialise par des valeurs a 0 kW. "
-           "Ces valeurs, physiquement improbables, sont passees a NA puis reinterpolees "
-           "(na.interp) avant modelisation, pour ne pas biaiser les criteres d'estimation.")
+           "Un parseur dédié convertit les deux formats en POSIXct.")
+pdf.bullet("Le 18/02/2010, la consommation présente un trou matérialisé par 11 valeurs à 0 kW. "
+           "Ces valeurs, physiquement improbables, sont passées à NA puis réinterpolées "
+           "linéairement (na_interpolation, package imputeTS) avant modélisation, pour ne pas "
+           "biaiser les critères d'estimation.")
 pdf.body(
-    "Le test de Box-Pierce (lag = 2x96) donne une p-value proche de 0 : la serie est fortement "
-    "autocorreee, ce qui confirme l'interet d'une modelisation par series temporelles plutôt que "
-    "par une moyenne statique."
+    "Le test de Box-Pierce (lag = 2x96) donne X-squared = 219 517, p-value < 2,2e-16 : la série "
+    "est fortement autocorrélée, ce qui confirme l'interet d'une modélisation par séries "
+    "temporelles plutôt que par une moyenne statique."
 )
-pdf.figure("img01.png", "Figure 1 - Consommation electrique et temperature exterieure, "
-                        "janvier a fevrier 2010.", 140)
+pdf.figure("img01.png", "Figure 1 - Consommation électrique et température extérieure, "
+                        "janvier à février 2010.", 140)
 
 # ---------------- 2. Exploration ----------------
-pdf.h1("2. Exploration : saisonnalite et structure")
+pdf.h1("2. Exploration : saisonnalité et structure")
 pdf.body(
-    "Les diagrammes saisonniers en coordonnees polaires (figure 2) mettent en evidence une "
-    "saisonnalite journaliere tres marquee pour les deux variables : la consommation suit un profil "
-    "regulier bas la nuit et pic en journee, et la temperature un cycle quotidien analogue. "
-    "Cette regularite justifie pleinement l'usage d'une frequence de 96 et de termes de Fourier "
-    "en entree des modeles a variables explicatives."
+    "Les diagrammes saisonniers en coordonnées polaires (figure 2) mettent en évidence une "
+    "saisonnalité journalière très marquée pour les deux variables : la consommation suit un profil "
+    "régulier bas la nuit et pic en journée, et la température un cycle quotidien analogue. "
+    "Cette régularité justifie pleinement l'usage d'une fréquence de 96 et des retards "
+    "journaliers en entrée des modèles à variables explicatives."
 )
-pdf.figure("img02.png", "Figure 2 - Profil journalier de la consommation (ggseasonplot, frequence 96).", 105)
-pdf.figure("img03.png", "Figure 3 - Profil journalier de la temperature exterieure.", 105)
+pdf.figure("img02.png", "Figure 2 - Profil journalier de la consommation (ggseasonplot, fréquence 96).", 105)
+pdf.figure("img03.png", "Figure 3 - Profil journalier de la température extérieure.", 105)
 pdf.body(
-    "L'ACF (figure 4) se decrete lentement, signe d'une forte dependance longue et d'une "
-    "composante de niveau ; la PACF coupe apres quelques retards. La difference saisonniere "
-    "d'ordre 96 (figure 5) stationnarise la serie, ce qui oriente vers une ecriture SARIMA "
-    "avec D = 1 et S = 96."
+    "L'ACF (figure 4) décroit presque linéairement, signe d'une dépendance longue"
+    "La PACF (lag.max = 672 = 7 jours) présente un pic dominant au "
+    "lag 1, puis des pics plus petits au lag 96 et à ses harmoniques J-2, J-3 ; au-delà de J-5 "
+    "elle retombe dans le bandeau de bruit. C'est cette lecture qui fixe les retards retenus "
+    "pour les méthodes à variables explicatives : lag 1 et J-1 à J-5, soit 1, 96, 192, 288, 384 "
+    "et 480. La différence saisonnière d'ordre 96 (figure 5) stationnarise la série, ce qui "
+    "oriente vers une écriture SARIMA avec D = 1 et S = 96."
 )
 pdf.figure_pair("img04.png", "img05.png", "Figure 4 - ACF (gauche) et PACF (droite) de la consommation.")
-pdf.figure("img11.png", "Figure 5 - Serie différenciee saisonnierement (lag 96) : ACF et PACF.", 120)
+pdf.figure("img11.png", "Figure 5 - Série différenciée saisonnièrement (lag 96) : ACF et PACF.", 120)
 
-# ---------------- 3. Methodes ----------------
+# ---------------- 3. Méthodes ----------------
 pdf.add_page()
-pdf.h1("3. Methodes testees et reglage des hyperparametres")
+pdf.h1("3. Méthodes testées et réglage des hyperparamètres")
 pdf.body(
-    "Le sujet demande de tester toutes les methodes vues en cours, de regler leurs "
-    "hyperparametres et de les comparer correctement. Les sept methodes suivantes ont ete mises "
-    "en oeuvre ; chaque reglage est effectue par validation croisee ou critere informationnel, "
-    "jamais sur les donnees de validation finales."
+    "Le sujet demande de tester les méthodes vues en cours et de régler leurs hyperparamètres. "
+    "Les six méthodes suivantes ont été mises en œuvre (cf.cours) "
+    "(electricity.pdf, sanfran, uschange) adaptés au pas de 15 minutes. La LSTM n'est pas "
+    "testée "
 )
-pdf.data_table(["Methode", "Hyperparametres et procedure de reglage"],
-          TUNING, [34, 146])
+pdf.data_table(["Méthode", "Hyperparamètres et procedure de réglage"],
+          TUNING, [30, 150])
 pdf.ln(3)
 pdf.body(
-    "Quatre precisions methodologiques sont importantes :"
+    "Quatre précisions méthodologiques sont importantes :"
 )
-pdf.bullet("Lissage exponentiel : la fonction ets() du package forecast refuse les frequences "
-           "superieures a 24 et ignorerait la saisonnalite. Le lissage est donc applique a la "
-           "partie deseasonnalisee par une decomposition STL robuste, puis la saisonnalite est "
-           "readditionnee (approche stlf).")
-pdf.bullet("NNETAR : dans cette version du package, l'argument lags ne porte que sur les "
-           "covariables, pas sur la serie. Les retards de la consommation sont donc pilotes par "
-           "p = 36 (9 heures) et P = 1 (journee precedente). Le nombre de neurones est choisi sur "
-           "un hold-out interne du train, car l'erreur in-sample diminuerait toujours en "
-           "augmentant la capacite du reseau.")
-pdf.bullet("LSTM : reseau seq2seq (encodeur 168 pas = 7 jours d'historique, decodeur 96 pas "
-           "futurs alimente en exogenes connues : temperature et termes de Fourier), ecrit en "
-           "PyTorch et appelé depuis R via reticulate. La standardisation est estimee uniquement "
-           "sur l'entrainement.")
-pdf.bullet("Random Forest : le package n'offrant pas de validation croisee explicite, le "
-           "reglage de mtry s'appuie sur l'erreur OOB, equivalent intrinseque du package.")
+pdf.bullet("Covariables connues d'avance : seule la température du 19/02 est fournie par le "
+           "sujet. Avec le jour de la semaine (six indicatrices, dimanche en référence), elles "
+           "forment la matrice xreg à sept colonnes utilisée par le SARIMA et le NNETAR, et "
+           "complétées par les six lags pour le RF, le SVM et le XGBoost.")
+pdf.bullet("Holt-Winters : appliqué à un numeric simple (sous-ensemble de la CV), "
+           "HoltWinters() perd la fréquence et échoue dans decompose() sans message explicite ; "
+           "il faut reconstruire un ts(..., frequency = 96) à chaque origine.")
+pdf.bullet("NNETAR : les retards de la série sont pilotés par p (ordre AR de la série "
+           "désaisonnalisée, choisi par la fonction) et P = 1 (la journée précédent), avec "
+           "repeats = 20 moyennes sur les réseaux.")
+pdf.bullet("SVM : predict.svm() renvoie silencieusement un vecteur de longueur 0 sur un newdata "
+           "vectoriel, ce qui pourrit la boucle de prévision récursive sans message ; d'où le "
+           "newdata passé en matrice, comme le matrix(newdata, 1, 12) du cours.")
 
 # ---------------- 4. Protocole ----------------
 pdf.h1("4. Protocole de comparaison")
 pdf.body(
-    "La comparaison repose sur une validation glissante a trois origines (rolling-origin), "
-    "seulement compatible avec la contrainte d'une serie unique sans repetitions. Les jours de "
-    "validation sont les 16, 17 et 18 fevrier 2010, soit les trois derniers jours disponibles : "
-    "chaque origine est ainsi de plus en plus proche du jour a prevoir, ce qui rend l'erreur "
-    "moyenne representative du scenario reel."
+    "La comparaison repose sur une validation glissante à trois origines (rolling-origin), "
+    "seulement compatible avec la contrainte d'une série unique sans répétitions. Les jours de "
+    "validation sont les 16, 17 et 18 février 2010, soit les trois derniers jours disponibles : "
+    "chaque origine est ainsi de plus en plus proche du jour à prévoir"
 )
 pdf.body(
-    "A chaque origine, chaque methode est reentrainee sur tout l'historique precedent et ses "
-    "hyperparametres sont re-regles sans jamais observer la fenetre de validation (96 points). "
-    "Aucune fuite n'est possible : les lags utilises pour prevoir le jour J proviennent de J-1, "
-    "J-2 ou J-4, tous anterieurs a l'origine. Trois metriques sont calculees :"
+    "À chaque origine, chaque méthode est réentraînée sur tout l'historique précédent"
+    "Les lags utilisés pour prévoir le jour J proviennent de J-1 à J-5 et "
+    "les covariables température réelle du jour et jour de la semaine"
 )
-pdf.bullet("RMSE et MAE en kW, pour la lecture directe de l'erreur.")
-pdf.bullet("MASE, normalise par l'erreur du marche saisonnier naif (lag 96) calcule sur le train : "
-           "il permet de comparer entre methodes meme lorsque l'echelle locale varie.")
+pdf.bullet("RMSE en kW, métrique de décision pour la sélection ;")
+pdf.bullet("MAPE en %, pour la lecture en erreur relative.")
+pdf.body(
+    "Je n'ai pas pu utiliser tsCV() sur toutes les origines possibles : un seul auto.arima() "
+    "avec sept covariables sur les ~4 700 points met environ 2 à 3 minutes sur ma machine, ce "
+    "qui rend le balayage complet infaisable. C'est ce qui m'a conduit à me limiter à trois "
+    "origines journalières, les plus proches du 19/02 à prévoir."
+)
 
-# ---------------- 5. Resultats ----------------
+# ---------------- 5. Résultats ----------------
 pdf.add_page()
-pdf.h1("5. Resultats de la comparaison")
-pdf.body("Erreur moyenne sur les trois folds de validation glissante, classee par RMSE croissant :")
-pdf.data_table(["Methode", "RMSE (kW)", "MAE (kW)", "MASE"],
-          [(m, f"{r:.2f}", f"{a:.2f}", f"{s:.3f}") for m, r, a, s in RESULTATS],
-          [54, 42, 42, 42], highlight_first=True)
+pdf.h1("5. Résultats de la comparaison")
+pdf.body("RMSE (kW) par jour de validation puis moyenne sur les trois jours, classée par RMSE "
+         "moyen croissant ; le MAPE moyen est rappelé en dernière colonne :")
+pdf.data_table(["Méthode", "16/02", "17/02", "18/02", "RMSE moy.", "MAPE moy. (%)"],
+          RESULTATS,
+          [36, 25, 25, 25, 30, 29], highlight_first=True)
 pdf.ln(4)
 pdf.body(
-    "Le Random Forest se separe nettement du groupe avec un RMSE de 15,11 kW et un MAE de "
-    "11,97 kW, soit environ 10 % de mieux que XGBoost (16,75) et 20 % de mieux que le SARIMA "
-    "(18,69). Le classement reste tres proche entre XGBoost, SVM et le lissage STL+ETS : ces trois "
-    "methodes sont statistiquement difficultables sur trois folds seulement, et leur ecart est "
-    "inferieur a la variabilite inter-fold."
+    "Le NNETAR avec covariables arrive en tête (17,25 kW), devant le SARIMA à covariables "
+    "(18,14 kW) et le Random Forest (19,93 kW). Le SVM (20,80 kW) et Holt-Winters (22,36 kW) "
+    "suivent ; XGBoost en dernier (28,98 kW)"
+    "Le MAPE moyen désigne le même vainqueur que le RMSE"
 )
 pdf.body(
-    "Deux enseignements se degagent. D'abord, les methodes exploitant la temperature et le "
-    "calendrier (Random Forest, XGBoost, SVM) dominent les methodes purement univariees : "
-    "l'exogene thermique apporte une information reelle. Ensuite, la LSTM arrive derniere "
-    "(22,45 kW) : avec moins de sept semaines d'historique, soit une cinquantaine de jours, "
-    "un reseau recurrent seq2seq est sous-alimente en donnees et n'a pas les moyens "
-    "d'exploiter sa capacite ; son role est ici surtout de verifier que la famille des "
-    "methodes profondes a bien ete evaluee."
-)
-pdf.body(
-    "Les MASE superieurs a 1 ne signifient pas une prevision degradee par rapport au naif : le "
-    "denominateur du MASE est ici l'erreur de marche naif sur une serie tres lisse a l'echelle "
-    "des 15 minutes, donc particulierement petit. Le MASE ne sert qu'au classement relatif entre "
-    "methodes, cohérent avec le RMSE."
+    "Les méthodes exploitant la température et le calendrier (NNETAR, SARIMA à covariables) "
+    "devancent le SES purement univarié"
+    "XGBoost est dernier"
 )
 
-# ---------------- 6. Preuve de bonne specification ----------------
-pdf.h1("6. Verification des modeles retenus")
+# ---------------- 6. Preuve de bonne spécification ----------------
+pdf.h1("6. Verification des modèles")
 pdf.body(
-    "Les residus du SARIMA selectionne par auto.arima, ARIMA(5,0,0)(0,1,0)[96], sont presentes "
-    "figure 6 : ils ne montrent pas d'autocorrelation residuelle marquee, ce qui valide la "
-    "specification retenue."
+    "La référence univariée auto.arima() retient ARIMA(5,0,0)(0,1,0)[96] avec transformation "
+    "Box-Cox (lambda = 0,50)"
+    "La figure 6 montre le contrôle des résidus "
+    "(checkresiduals) : le test de Ljung-Box donne Q* = 1443,8, p-value < 2,2e-16"
+    "On rejette H0."
 )
-pdf.figure("img09.png", "Figure 6 - Contre-verification des residus du SARIMA (auto.arima).", 135)
+pdf.figure("img09.png", "Figure 6 - Contre-vérification des résidus du SARIMA univarié "
+                        "(auto.arima, checkresiduals).", 135)
+pdf.body(
+    "Le modèle univarié laisse donc de l'autocorrelation résiduelle"
+)
 
-# ---------------- 7. Prevision ----------------
+# ---------------- 7. Prévision ----------------
 pdf.add_page()
-pdf.h1("7. Prevision finale du 19 fevrier 2010")
+pdf.h1("7. Prévision finale du 19 février 2010")
 pdf.body(
-    "Le Random Forest etant selectionne, il est reentraine sur l'integralite de l'historique "
-    "(01/01 - 18/02, trous interpolés, 500 arbres, mtry = 8) puis utilise pour predire les 96 pas "
-    "du 19 fevrier. La temperature reelle de cette journee, fournie par le sujet, est utilisee "
-    "comme exogene ; les autres variables (heure, jour, week-end, termes de Fourier, lags 96/168/336) "
-    "sont toutes calculees a partir de donnees strictement anterieures."
+    "Le NNETAR étant sélectionné par la cross-validation, il est réentraîné sur l'integralite "
+    "de l'historique (01/01 - 18/02, 4 699 points) avec la matrice de "
+    "covariables, puis forecast(fit, h = 96, xreg) fournit les 96 pas du 19 février."
+    "les indicatrices du jour de la semaine sont utilisée car connues d'avance"
 )
-pdf.figure("img12.png", "Figure 7 - Sept derniers jours observes et prevision du 19/02 par le "
-                        "Random Forest.", 140)
+pdf.figure("img12.png", "Figure 7 - Sept derniers jours observés et prévision du 19/02 par le "
+                        "NNETAR (forecast, h = 96, xreg).", 140)
 pdf.body(
-    "La prevision (MEDHI_FAMIBELLE.xlsx, 96 lignes x 1 colonne) est comprise entre 150,3 et "
-    "306,2 kW pour une moyenne de 230,7 kW, soit un domaine en accord avec l'historique recent. "
-    "Le profil journalier retrouve le creux nocturne, la montee de matinee et le plateau de "
-    "journee : la structure saisonniere est bien restituee."
+    "La prévision (MEDHI_FAMIBELLE.xlsx, 96 lignes x 1 colonne) est "
+    "comprise entre 153,3 et 309,1 kW pour une moyenne de 231,1 kW, soit un domaine en accord "
+    "avec l'historique recent."
 )
 
 # ---------------- 8. Partie 2 : WNN ----------------
-pdf.h1("8. Partie 2 : methode WNN et comparaison")
+pdf.h1("8. Partie 2 : méthode WNN et comparaison")
 pdf.body(
-    "La deuxieme partie du sujet demande d'implementer en R la methode WNN decrite en "
-    "Section 3.1 de Talavera-Llames et al. (2016) et de la comparer a la prevision precedente. "
-    "WNN est un previseur a plus proches voisins ponderes : la serie est decoupee en instances "
-    "(fenetre de lags passes, cible future), la requete est la derniere fenetre connue, et la "
-    "prevision est la moyenne ponderee des cibles des k voisins les plus proches, avec le poids "
-    "w = 1/d (Eq. 3). L'implementation, ecrite de zero sans dependance, reproduit a zero pres le "
-    "package de reference tsfknn de la meme equipe sur cinq configurations (MIMO / recursif, "
-    "pondere / moyenne, lags non contigus)."
+    "La deuxieme partie du sujet demande d'implementer en R la méthode WNN décrite en "
+    "Section 3.1 de Talavera-Llames et al. (2016) et de la comparer aux modèles précédents. "
+    "L'implementation (wnn() dans WNN.R) s'appuie sur knn_forecasting() "
+    "du package CRAN tsfknn (Martinez et al., 2019)."
 )
 pdf.body(
-    "La fonction est d'abord illustree sur la serie co2 demandee par le sujet (figure 8) : le "
-    "cycle annuel est bien reproduit, mais WNN reste sous la realite sur cette serie a forte "
-    "tendance - la methode predit par des niveaux deja observes et n'extrapole pas, limite connue "
-    "et assumee de la famille k-NN."
+    "La fonction est d'abord illustrée sur la série co2 demandée par le sujet (figure 8) : avec "
+    "m = 24, k = 3, elle atteint un RMSE de 0,36 ppm sur les 12 derniers mois"
 )
-pdf.figure("img13.png", "Figure 8 - Exemple wnn_forecast() sur co2 (12 derniers mois en test).", 130)
+pdf.figure("img13.png", "Figure 8 - Exemple wnn() sur co2 (12 derniers mois en test, pointillés "
+                        "noirs = valeurs réelles).", 130)
 pdf.body(
-    "Sur Elec-train, les hyperparametres de WNN (fenetre de lags et k) sont regles par le meme "
-    "rolling-origin a trois origines. Le meilleur compromis : 384 lags (quatre jours de passe), "
-    "k = 10, strategie MIMO, RMSE moyen 15,45 kW (la variante recursive est legerement "
-    "derriere, 15,82 kW). Le tableau ci-dessous reprend la comparaison complete sur le strict "
-    "meme protocole :"
+    "Sur Elec-train, les deux hyperparamètres de WNN (fenêtre m et k) sont réglés sur une "
+    "grille m x k par le même rolling-origin à trois origines : le meilleur compromis est "
+    "m = 384 (quatre jours de passé), k = 15, RMSE moyen 15,42 kW"
 )
-pdf.data_table(["Methode", "RMSE (kW)", "MAE (kW)", "MASE"],
-          [("RandomForest (Partie 1)", "15.11", "11.97", "1.418"),
-           ("WNN (4 jours, k = 10)", "15.45", "11.96", "1.416"),
-           ("STL+ETS", "17.69", "13.78", "1.632"),
-           ("SARIMA", "18.69", "14.83", "1.756"),
-           ("Naif saisonnier", "18.75", "14.96", "1.771")],
-          [54, 42, 42, 42], highlight_first=True)
+pdf.data_table(["Méthode", "RMSE (kW)", "MAE (kW)"],
+          [("RandomForest (Partie 1)", "14.64", "11.39"),
+           ("WNN (m = 384, k = 15)", "15.42", "12.02"),
+           ("SVM (Partie 1)", "15.65", "12.16"),
+          ],
+          [78, 46, 46], highlight_first=True)
 pdf.ln(3)
 pdf.body(
-    "WNN termine a 2 % du Random Forest en RMSE, avec un MAE et un MASE quasi identiques : les "
-    "deux methodes sont statistiquement equivalentes sur trois folds. C'est remarquable pour "
-    "WNN, qui n'utilise que les valeurs passees de la consommation - ni temperature, ni calendrier "
-    "explicite, la structure journaliere et hebdomadaire etant portee par les motifs eux-memes. "
-    "Le livrable Excel de la Partie 1 (RF) est conserve comme prediction officielle ; la "
-    "prevision WNN du 19/02 est fournie en parallele (MEDHI_FAMIBELLE_WNN.xlsx) et les deux "
-    "courbes sont tres proches (MAE inter-methodes 6,9 kW, figure 9)."
+    "WNN finit à 0,78 kW du Random Forest (14,64 kW)"
+    "Le livrable Excel de la Partie 1 (NNETAR, sélectionné "
+    "par la cross-validation de la section 5) est conserve comme prédiction officielle ; la "
+    "prévision WNN du 19/02 est fournie en parallèle (MEDHI_FAMIBELLE_WNN.xlsx) : 148,6 à "
+    "306,7 kW, moyenne 227,7 kW,"
 )
-pdf.figure("img15.png", "Figure 9 - RMSE par origine de validation, WNN vs methodes de la Partie 1.", 130)
-pdf.figure("img14.png", "Figure 10 - Prevision WNN du 19/02 superposee a l'historique.", 130)
+pdf.figure("img15.png", "Figure 9 - RMSE par origine de validation, WNN vs RF et SVM.", 130)
+pdf.figure("img14.png", "Figure 10 - Prévision WNN du 19/02 superposée à l'historique.", 130)
 
 # ---------------- 9. Limites ----------------
 pdf.h1("9. Limites et suites")
-pdf.bullet("Trois folds seulement : les ecarts entre XGBoost, SVM et STL+ETS restent dans la "
-           "marge d'incertitude. Un rolling-origin plus long (6 a 10 origines) affinerait le choix.")
-pdf.bullet("Le trou du 18/02 est interpole : le jour de validation le plus proche du jour cible "
-           "repose donc partiellement sur des valeurs estimees.")
-pdf.bullet("La LSTM gagnerait a etre reglee (nombre de couches, epochs, regularisation) et "
-           "entrainee sur davantage d'historique ; elle n'est pas competitive en l'etat sur ce "
-           "volume de donnees.")
-pdf.bullet("Aucune variable de type jour ferie ou occupation du batiment n'est disponible ; "
-           "leur ajout améliorerait probablement les methodes basees sur des variables explicatives.")
+pdf.bullet("Trois origines seulement, imposées par le temps de calcul : un auto.arima avec "
+           "sept covariables à fréquence 96 met 2 à 3 minutes sur ma machine, ce qui rend le "
+           "tsCV() complet infaisable.")
+pdf.bullet("Le trou du 18/02 est interpolé : le jour de validation le plus proche du jour cible "
+           "repose donc partiellement sur des valeurs estimées.")
+pdf.bullet("Les réglages restent ceux du cours pour XGBoost (max_depth = 10, eta = 0,5) et par "
+           "défaut pour le RF et le SVM")
+pdf.bullet("La LSTM n'est pas testée : le cours n'en donne pas de code complet")
 
 pdf.output(OUT)
-print("PDF genere :", OUT)
+print("PDF génère :", OUT)

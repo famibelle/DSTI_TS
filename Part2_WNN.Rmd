@@ -10,44 +10,33 @@ knitr::opts_chunk$set(message = FALSE, warning = FALSE, cache = FALSE)
 .libPaths(c("~/R/libs", .libPaths()))
 ```
 
-## 1. Contexte et référence
+## 1. Contexte
 
-Le sujet (Partie 2) demande d'**implémenter en R la méthode WNN telle que décrite en Section 3.1
-de la référence [1]**, de la **comparer avec la prévision de la Partie 1**, et de **rendre le code
-R de la fonction avec un exemple d'utilisation sur une série simple (par exemple `co2`)**.
+Le sujet demande d'implémenter en R la méthode WNN (Weighted Nearest Neighbours) décrite dans
+Talavera-Llames et al. (2016) [1], de la comparer avec les modèles de la Partie 1, et de rendre
+le code de la fonction avec un exemple sur une série simple (`co2`).
 
-> [1] Talavera-Llames, R.L., Pérez-Chacón, R., Martínez-Ballesteros, M., Troncoso, A.,
-> Martínez-Álvarez, F. (2016). *A Nearest Neighbours-Based Algorithm for Big Time Series Data
-> Forecasting*. In: Hybrid Artificial Intelligent Systems, HAIS 2016, LNCS vol. 9648, Springer.
+> [1] Talavera-Llames et al. (2016). *A Nearest Neighbours-Based Algorithm for Big Time Series
+> Data Forecasting*. HAIS 2016, LNCS 9648, Springer.
 >
-> [2] Martinez, F., Frías, M.P., Pérez, M.D., Rivera, A.J. (2019). *Time Series Forecasting with
-> KNN in R: the tsfknn Package*. The R Journal 11(2), 229–242.
+> [2] Martinez et al. (2019). *Time Series Forecasting with KNN in R: the tsfknn Package*.
+> The R Journal 11(2), 229-242.
 
-L'implémentation s'appuie sur le package CRAN
-[`tsfknn`](https://cran.r-project.org/web/packages/tsfknn/vignettes/tsfknn.html) [2] :
-la méthode WNN de [1] y correspond au modèle k-NN avec agrégation `cf = "weighted"`,
-c'est-à-dire la moyenne pondérée par l'inverse de la distance (Eq. 3). L'algorithme
-(Section 3.1 de [1]) :
+L'implémentation utilise le package CRAN `tsfknn` [2], où la méthode WNN correspond au modèle
+k-NN avec `cf = "weighted"`. Le principe (Section 3.1 de [1]) :
 
-1. **Plongements (*embeddings*)** : une fenêtre glissante de `m` valeurs passées
-   $(y_{u-1}, \dots, y_{u-m})$ décrit chaque instance d'entraînement, sa cible est $y_u$.
-   Dans [1] la fenêtre contient aussi les dernières valeurs de la covariable ; `tsfknn`
-   est univarié, donc seule la consommation entre dans la fenêtre ici (section 4).
-2. **Requête** : la dernière fenêtre connue de la série.
-3. **Distance (Eq. 1)** : distance euclidienne entre la requête et chaque instance.
-4. **k plus proches voisins** retenus.
-5. **Combinaison pondérée (le « W » de WNN, Eq. 3)** : poids $w_i \propto 1 / d_i$,
-   $\hat{y} = \sum_i w_i t_i / \sum_i w_i$. C'est ce que fait le `cf = "weighted"` de
-   tsfknn : sa fonction interne `regression()` calcule `1/sqrt(distances)` sur des
-   distances stockées au carré, donc $1/d_i$, et renvoie la cible du premier voisin
-   quand $d_1 = 0$. J'ai vérifié numériquement que cela reproduit exactement la
-   moyenne pondérée $\sum t_i/d_i / \sum 1/d_i$.
-6. **Horizon multi-pas** : stratégie **MIMO** : chaque voisin fournit les `h` valeurs qui ont
-   suivi sa fenêtre et la pondération s'applique à ces trajectoires entières ; la stratégie
-   *recursive* (vignette tsfknn, section 3) est aussi disponible.
-7. **Tendance** : le k-NN ne peut prédire que des niveaux déjà vus ; on applique donc la
-   transformation **additive** de la vignette (section 4.3), l'équivalent du
-   prétraitement de la série avant k-NN dans [1].
+1. Chaque instant est représenté par la fenêtre de ses `m` valeurs passées
+   $(y_{u-1}, \dots, y_{u-m})$, avec comme cible $y_u$.
+2. La requête est la dernière fenêtre connue de la série.
+3. On calcule la distance euclidienne entre la requête et chaque fenêtre d'entraînement,
+   et on garde les `k` plus proches voisins.
+4. La prédiction est la moyenne pondérée des cibles des voisins, avec des poids
+   $w_i = 1 / d_i$ (les voisins proches comptent plus) : c'est le `cf = "weighted"` de tsfknn.
+5. Pour un horizon à `h` pas on utilise la stratégie **MIMO** : chaque voisin fournit les `h`
+   valeurs qui ont suivi sa fenêtre et la pondération s'applique à ces trajectoires entières.
+6. Un k-NN ne peut prédire que des niveaux déjà vus, donc on applique la transformation
+   additive de la vignette tsfknn (section 4.3) pour gérer la tendance, comme [1]
+   prétraitent la série avant le k-NN.
 
 ```{r packages, message = FALSE}
 library(readxl)
@@ -56,22 +45,20 @@ library(ggplot2)
 library(imputeTS)
 ```
 
-## 2. La fonction WNN (livrable)
+## 2. La fonction WNN
 
-Le code est dans [`WNN.R`](WNN.R), qu'on charge tel quel : une seule fonction `wnn()`,
-wrapper autour de `knn_forecasting()` de **tsfknn** avec `cf = "weighted"`, `msas = "MIMO"`
-et `transform = "additive"`, les trois options qui correspondent aux étapes 5, 6 et 7 de
-l'algorithme ci-dessus.
+Le code est dans [`WNN.R`](WNN.R). C'est une seule fonction `wnn()` qui appelle
+`knn_forecasting()` de tsfknn avec `cf = "weighted"`, `msas = "MIMO"` et
+`transform = "additive"`, les trois options vues ci-dessus.
 
 ```{r wnn_source}
 source("WNN.R")
 ```
 
-## 3. Exemple d'utilisation sur une série simple (`co2`)
+## 3. Exemple sur une série simple (`co2`)
 
-Deuxième livrable demandé : un exemple d'usage sur une série simple. Je prends `co2`
-(Mauna Loa, mensuelle), les 12 derniers mois servent de test et la fonction n'est appelée que sur
-l'historique ; le même calcul figure dans le chunk de démonstration en bas de `WNN.R`.
+Exemple demandé : je prends la série `co2` (mensuelle). Les 12 derniers mois servent de test
+et la fonction n'est appelée que sur l'historique.
 
 ```{r co2_demo}
 co2 <- datasets::co2
@@ -82,12 +69,11 @@ test_co2  <- as.numeric(tail(co2, h_co2))
 model_co2 <- wnn(train_co2, m = 24, k = 3, h = h_co2, freq = 12)
 fc_co2    <- as.numeric(model_co2$prediction)
 
-naive_co2 <- tail(train_co2, h_co2)
 rmse <- function(a, p) sqrt(mean((a - p)^2))
 mae  <- function(a, p) mean(abs(a - p))
-data.frame(Methode = c("WNN (m = 24, k = 3)", "Naif saisonnier (lag 12)"),
-           RMSE = c(round(rmse(test_co2, fc_co2), 2), round(rmse(test_co2, naive_co2), 2)),
-           MAE  = c(round(mae(test_co2, fc_co2), 2),  round(mae(test_co2, naive_co2), 2)))
+data.frame(Methode = "WNN (m = 24, k = 3)",
+           RMSE = round(rmse(test_co2, fc_co2), 2),
+           MAE  = round(mae(test_co2, fc_co2), 2))
 
 t_test <- time(co2)[(length(co2) - h_co2 + 1):length(co2)]
 df_co2 <- data.frame(
@@ -106,19 +92,16 @@ ggplot(df_co2, aes(Time, Value, color = Type)) +
   theme_minimal()
 ```
 
-Sur cet exemple WNN reproduit à la fois le cycle saisonnier et la tendance : RMSE de
-`r round(rmse(test_co2, fc_co2), 2)` ppm contre `r round(rmse(test_co2, naive_co2), 2)` pour le
-naïf saisonnier. Sans la transformation additive, la prévision resterait sous les valeurs réelles :
-un k-NN ne prédit que des combinaisons de niveaux déjà vus, c'est la limite connue de cette
-famille et la raison pour laquelle [1] prétraitent la série avant le k-NN. D'où la valeur par
-défaut `transform = "additive"` dans `wnn()` (vignette tsfknn, section 4.3).
+WNN reproduit bien le cycle saisonnier et la tendance, avec un RMSE de
+`r round(rmse(test_co2, fc_co2), 2)` ppm sur les 12 derniers mois. Sans la transformation
+additive, la prévision resterait sous les valeurs réelles, car un k-NN ne prédit que des
+niveaux déjà vus. C'est pour cela que `wnn()` applique `transform = "additive"` par défaut.
 
 ## 4. Application à `Elec-train`
 
-Même préparation qu'en Partie 1 (parsing du `Timestamp` au format mixte, trous de capteur du 18/02
-interpolés). La méthode WNN de [1] est purement autorégressive (tsfknn n'accepte pas de
-covariable) : seule la consommation est utilisée, contrairement aux RF/SVM de la Partie 1 qui,
-eux, utilisent la température.
+Même préparation des données qu'en Partie 1 (parsing du `Timestamp`, trous de capteur du 18/02
+interpolés). WNN est purement autorégressive (tsfknn n'accepte pas de covariable) : seule la
+consommation est utilisée, contrairement aux RF/SVM de la Partie 1 qui utilisent la température.
 
 ```{r data}
 elec_train <- read_excel("Elec-train.xlsx")
@@ -143,9 +126,9 @@ h <- 96   # horizon : les 96 points du 19/02/2010
 cat("Historique :", n_train, "points =", n_train / 96, "jours\n")
 ```
 
-## 5. Sélection des hyperparamètres (rolling-origin)
+## 5. Réglage de m et k
 
-Deux hyperparamètres : la fenêtre `m` (1 à 4 jours de passé) et `k`. Protocole identique à la
+Deux hyperparamètres : la fenêtre `m` (1 à 4 jours de passé) et `k`. Même protocole qu'en
 Partie 1 : 3 origines rolling-origin (jours évalués = 16/02, 17/02, 18/02), métrique RMSE.
 
 ```{r cv_wnn, cache = TRUE}
@@ -175,27 +158,23 @@ cat("\nMeilleurs hyperparametres : m =", best$m, "(", best$jours, "jour(s) ), k 
     best$k, "-> RMSE moyen =", round(best$RMSE, 2), "kW\n")
 ```
 
-## 6. Comparaison avec la prévision de la Partie 1
+## 6. Comparaison avec la Partie 1
 
-Même protocole d'origines qu'en Partie 1 (3 origines rolling-origin), métriques RMSE et MAE.
-Je compare WNN (réglages tunés ci-dessus) à deux méthodes à features de la Partie 1,
-Random Forest et SVM (mêmes réglages que le cours), et au naïf saisonnier comme borne basse.
-Les features RF/SVM sont celles de la Partie 1 : les retards retenus à la lecture de la PACF
-(chunk `pacf_pics` de `Part1_Elec_forecast.Rmd`) plus Temp et les jours en indicatrices.
+Sur les mêmes origines, je compare WNN (réglages tunés ci-dessus) à Random Forest et SVM
+de la Partie 1 (mêmes réglages que le cours). Les features RF/SVM sont celles de la
+Partie 1 : les lags retenus à la lecture de la PACF plus Temp et les jours.
 
-```{r part1_models, cache = TRUE}
-# --- Features identiques a la Partie 1 : les lags retenus a la lecture de la PACF
-#     (chunk pacf_pics de Part1_Elec_forecast.Rmd) + Temp et jours en indicatrices ---
+```{r features_p1}
+# Features identiques a la Partie 1 : les lags retenus a la lecture de la PACF
+# + Temp et les jours en indicatrices
 jour     <- as.integer(format(elec_train$Timestamp, "%u"))
 xreg_mat <- cbind(Temp = temp_vec, sapply(1:6, function(d) as.numeric(jour == d)))
 colnames(xreg_mat) <- c("Temp", paste0("dow", 1:6))
 
-lags_p1 <- c(1, 96, 192, 288, 384, 480)
-cat("Lags repris de la Partie 1 (lecture de la PACF) :",
-    paste(lags_p1, collapse = ", "), "\n")
-
+lags_p1    <- c(1, 96, 192, 288, 384, 480)
 max_lag_p1 <- max(lags_p1)
 feat_names <- c(paste0("lag", lags_p1), colnames(xreg_mat))
+
 feature_row <- function(hist, t) c(hist[t - lags_p1], xreg_mat[t, ])
 build_design <- function(power, idx) {
   X <- cbind(as.matrix(sapply(lags_p1, function(L) power[idx - L])),
@@ -203,7 +182,13 @@ build_design <- function(power, idx) {
   colnames(X) <- feat_names
   X
 }
-# Boucle sequentielle du cours (sanfran, partie 3)
+```
+
+```{r modeles_p1}
+library(e1071)
+library(randomForest)
+
+# Boucle sequentielle du cours (sanfran, partie 3) : on predit pas a pas
 seq_forecast <- function(known, n_ahead, predict_row) {
   pred <- numeric(n_ahead)
   for (t in seq_len(n_ahead))
@@ -211,21 +196,23 @@ seq_forecast <- function(known, n_ahead, predict_row) {
   pred
 }
 
-library(e1071); library(randomForest)
 predict_svm <- function(known, n_ahead) {
   idx <- (max_lag_p1 + 1):length(known)
   fitSVM <- svm(x = build_design(known, idx), y = known[idx])
   seq_forecast(known, n_ahead, function(hist, t)
     as.numeric(predict(fitSVM, newdata = matrix(feature_row(hist, t), 1, length(feat_names)))))
 }
+
 predict_rf <- function(known, n_ahead) {
   idx <- (max_lag_p1 + 1):length(known)
   fitRF <- randomForest(x = build_design(known, idx), y = known[idx])
   seq_forecast(known, n_ahead, function(hist, t)
     as.numeric(predict(fitRF, newdata = matrix(feature_row(hist, t), 1, length(feat_names)))))
 }
+```
 
-methods <- c("WNN", "RandomForest (Partie 1)", "SVM (Partie 1)", "Naif saisonnier")
+```{r comparaison, cache = TRUE}
+methods <- c("WNN", "RandomForest (Partie 1)", "SVM (Partie 1)")
 score <- array(NA_real_, dim = c(length(methods), length(origins), 2),
                dimnames = list(methods, day_lab, c("RMSE", "MAE")))
 for (j in seq_along(origins)) {
@@ -237,8 +224,7 @@ for (j in seq_along(origins)) {
     "WNN"                     = as.numeric(wnn(y_tr, m = best$m, k = best$k,
                                                h = h, freq = 96)$prediction),
     "RandomForest (Partie 1)" = predict_rf(y_tr, h),
-    "SVM (Partie 1)"          = predict_svm(y_tr, h),
-    "Naif saisonnier"         = y_tr[(o - h + 1):o]
+    "SVM (Partie 1)"          = predict_svm(y_tr, h)
   )
   for (m in methods) {
     score[m, j, "RMSE"] <- rmse(y_va, preds[[m]])
@@ -264,11 +250,11 @@ ggplot(df_cv, aes(Origine, RMSE, fill = Methode)) +
   theme_minimal() + theme(legend.position = "bottom")
 ```
 
-Lecture : la cross-validation place `r resultats$Methode[1]` en tête
-(`r resultats$RMSE[1]` kW). WNN, avec ses deux seuls hyperparamètres (m = `r best$m`,
-k = `r best$k`) et aucune hypothèse sur la forme de la saisonnalité, reste à
-`r round(resultats$RMSE[match("WNN", resultats$Methode)] - resultats$RMSE[1], 2)` kW de la tête ;
-le naïf saisonnier ferme la marche (`r max(resultats$RMSE)` kW).
+Le meilleur modèle de la cross-validation est `r resultats$Methode[1]`
+(`r resultats$RMSE[1]` kW). WNN reste à
+`r round(resultats$RMSE[match("WNN", resultats$Methode)] - resultats$RMSE[1], 2)` kW de la tête
+avec seulement deux hyperparamètres (m = `r best$m`, k = `r best$k`) et sans utiliser la
+température, ce qui est raisonnable.
 
 ## 7. Prévision finale du 19/02/2010 avec WNN
 
@@ -308,16 +294,14 @@ write_xlsx(prevision_wnn, "MEDHI_FAMIBELLE_WNN.xlsx")
 
 ## 8. Conclusion
 
-- `wnn()` (`WNN.R`) est la méthode WNN de [1] implémentée par le package CRAN tsfknn [2] :
-  fenêtre `m`, `k` voisins, poids $w = 1/d$ (`cf = "weighted"`), stratégie MIMO et
-  transformation additive pour la tendance.
-- L'exemple demandé sur `co2` est fourni (Section 3) : la transformation additive corrige la
-  tendance et WNN y bat le naïf saisonnier.
+- `wnn()` (dans `WNN.R`) implémente la méthode WNN de [1] avec le package tsfknn :
+  fenêtre `m`, `k` voisins, poids $w = 1/d$, stratégie MIMO et transformation additive.
+- L'exemple sur `co2` (Section 3) montre que WNN reproduit cycle saisonnier et tendance
+  dès qu'on corrige la tendance grâce à la transformation additive.
 - Sur `Elec-train`, WNN tuné par rolling-origin (m = `r best$m`, k = `r best$k`) atteint
-  `r resultats$RMSE[match("WNN", resultats$Methode)]` kW de RMSE moyen, à
-  `r round(resultats$RMSE[match("WNN", resultats$Methode)] - resultats$RMSE[1], 2)` kW du meilleur
-  modèle de la Partie 1 (`r resultats$Methode[1]`, `r resultats$RMSE[1]` kW), sans aucun réglage
-  structurel.
-- La prévision WNN du 19/02 est exportée (`MEDHI_FAMIBELLE_WNN.xlsx`) aux mêmes 96 pas que le
-  livrable Excel de la Partie 1, pour superposition directe dans le rapport
-  `MEDHI_FAMIBELLE.pdf`.
+  `r resultats$RMSE[match("WNN", resultats$Methode)]` kW de RMSE moyen, soit
+  `r round(resultats$RMSE[match("WNN", resultats$Methode)] - resultats$RMSE[1], 2)` kW de plus
+  que le meilleur modèle de la Partie 1 (`r resultats$Methode[1]`, `r resultats$RMSE[1]` kW),
+  alors que WNN n'utilise pas la température.
+- La prévision du 19/02 est exportée dans `MEDHI_FAMIBELLE_WNN.xlsx` aux mêmes 96 pas que le
+  livrable Excel de la Partie 1.

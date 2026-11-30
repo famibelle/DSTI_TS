@@ -12,11 +12,10 @@ Cours/
 # Sorties generees par knitr (regenerables via rmarkdown::render)
 *.html
 *_cache/
-Part2_files/
-Part2_WNN_files/
-
-# Tangle de knitr (regenerable via knitr::purl)
-Part1_Elec_forecast.R
+*_files/
 
 # Texte extrait des PDF (regenerable via pdftotext)
 Time Series Assignment.txt
+
+# Cache Python
+__pycache__/
